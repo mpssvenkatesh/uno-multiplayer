@@ -1,13 +1,12 @@
-// Paste your Firebase web app config here (Firebase console → Project settings →
-// Your apps → SDK setup and configuration → Config). You can reuse the same
-// Firebase project as your bingo game — rooms are stored under /uno-rooms.
-// Leave apiKey empty to run in practice-only mode.
+// Firebase web app config (Bingo-friends project). This is public by design:
+// it ships to every player's browser. Access is controlled by the Realtime
+// Database rules, and this game only uses the /uno-rooms path.
 export const firebaseConfig = {
-  apiKey: '',
-  authDomain: '',
-  databaseURL: '', // e.g. https://your-project-default-rtdb.firebaseio.com
-  projectId: '',
-  storageBucket: '',
-  messagingSenderId: '',
-  appId: '',
+  apiKey: 'AIzaSyAFd8OQfxoY03CoItp-EWADDEqKW04PcYc',
+  authDomain: 'bingo-friends-b52f6.firebaseapp.com',
+  databaseURL: 'https://bingo-friends-b52f6-default-rtdb.firebaseio.com',
+  projectId: 'bingo-friends-b52f6',
+  storageBucket: 'bingo-friends-b52f6.firebasestorage.app',
+  messagingSenderId: '768760412888',
+  appId: '1:768760412888:web:474d126e425ee94f10b5ad',
 };
