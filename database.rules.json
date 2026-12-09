@@ -1,0 +1,11 @@
+{
+  "rules": {
+    "uno-rooms": {
+      "$code": {
+        ".read": true,
+        ".write": true,
+        ".validate": "$code.matches(/^[A-Z]{4}$/)"
+      }
+    }
+  }
+}

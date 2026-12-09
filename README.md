@@ -1,0 +1,47 @@
+# Last Card — multiplayer card game (2–15 players)
+
+A room-code card game with UNO-style rules. Plain HTML/JS + Firebase Realtime Database, deploys to Vercel as a static site (same setup as bingo-friends).
+
+## Files
+| File | What it does |
+|---|---|
+| `index.html`, `style.css` | Page and styling (works on phones) |
+| `app.js` | Rooms, lobby, table UI, Firebase sync, practice-vs-bots mode |
+| `game.js` | All the rules (no Firebase/DOM) |
+| `firebase-config.js` | **Paste your Firebase config here** |
+| `database.rules.json` | Realtime Database rules for the `uno-rooms` path |
+
+## Setup
+1. **Firebase** — reuse your bingo project or make a new one. Make sure *Realtime Database* is enabled.
+   Copy the web app config (Project settings → Your apps → Config) into `firebase-config.js`, including `databaseURL`.
+2. **Rules** — Realtime Database → Rules. If the project already has bingo rules, *add* the `"uno-rooms"` block next to them instead of replacing everything.
+3. **Deploy** — in Vercel: *Add New → Project → Import* `uno-multiplayer` (Framework preset: *Other*, no build command, output directory left blank). Every push to `main` redeploys.
+4. **Run locally** — `npm run dev`, then open http://localhost:5173 (opening `index.html` directly won't work because of ES modules).
+5. **Rules check** — `npm test` simulates 4,200 bot games (2–15 players) and checks no cards are lost or duplicated.
+
+Practice mode (you + 1–14 bots) works even before Firebase is set up.
+
+## Interface
+- Oval table with every player seated around it. The rim glows in the active color, and an arrow ring spins in the direction of play.
+- Cards fly from the deck when dealt or drawn, flip over, and land on a messy discard pile. Your hand is fanned, and the cards you can play lift up and glow.
+- Pop-up effects for SKIP / REVERSE / +2 / +4 / color changes, speech bubbles for "Last card!", a wobbling **Catch!** button, a confetti win screen with a scoreboard.
+- A glowing pointer orbits the piles toward whoever's turn it is; landing cards send a color ripple across the textured felt; +4s shake the screen.
+- On desktop, playable cards tilt in 3D and catch the light as you hover them.
+- **Emoji reactions** (😂 🔥 😡 😱 👏 💀) float up from a player's seat for everyone in the room; bots react too in practice mode.
+- Built-in sound effects with no audio files (mute button in the top bar). Works on phones and respects "reduce motion".
+- Fonts: Lilita One + Nunito from Google Fonts. If they can't load, the game falls back to system fonts.
+
+## How to play
+- Host creates a room and shares the 4-letter code or invite link. Up to 15 players join, host presses **Start**.
+- Match the top card by **color** or **number/symbol**, or play a Wild. Can't play? Tap the draw pile; if the drawn card fits you may play it, otherwise pass.
+- **Skip**, **Reverse** (acts as Skip with 2 players), **+2**, **Wild**, **Wild +4** (next player draws and loses their turn).
+- With 2 cards left press **📣 Last card!** If someone hits 1 card without calling, everyone else sees a **Catch!** button — catching them gives them +2. The window closes when the next card is played.
+- First to empty their hand wins the round; wins are tallied in the room. Host can **Play again** or go **Back to lobby** so new people can join.
+
+## Details
+- 1 deck (108 cards) for up to 6 players, **2 decks for 7–15** (15 × 7 = 105 cards dealt). Discard pile is reshuffled when the draw pile runs out.
+- Every move is a Firebase transaction, so two people tapping at once can't break the game.
+- Each browser tab is its own player; refreshing keeps your seat.
+- If someone disconnects, their seat dims and the host can remove them (their cards go back into the deck). If the host leaves, host passes to the next player.
+- Not included (easy to add later): stacking +2/+4, turn timer, enforcing the "Wild +4 only if you have no matching color" rule, scoring by card points.
+- Hands are stored in the database, so a tech-savvy friend could peek via dev tools — fine for casual play.

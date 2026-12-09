@@ -1,0 +1,9 @@
+{
+  "name": "uno-multiplayer",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node tests/sim.mjs",
+    "dev": "python3 -m http.server 5173"
+  }
+}
