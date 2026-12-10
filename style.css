@@ -694,6 +694,20 @@ body.in-game .vbtn { width: 38px; height: 38px; font-size: 16px; box-shadow: 0 3
   body.in-game .voicebar { right: 152px; }
   .voicebar { right: 80px; }
 }
+
+/* Voice: help + connection health */
+.vbtn.busy { pointer-events: none; animation: beat 0.8s ease-in-out infinite; filter: saturate(0.6); }
+.invoice.vwait .vicon { background: #e9a100; animation: beat 1s ease-in-out infinite; }
+.invoice.vwait .vicon::before { content: '⏳'; }
+.invoice.vfail .vicon { background: var(--r); }
+.invoice.vfail .vicon::before { content: '⚠️'; }
+.helpbox { width: min(92vw, 440px); padding: 24px 22px 20px; animation: winIn 0.45s var(--spring); user-select: text; }
+.helpbox .helpicon { font-size: 40px; text-align: center; }
+.helpbox h3 { font-family: var(--display); font-weight: 400; font-size: 26px; text-align: center; margin: 6px 0 8px; }
+.helpbox p { color: var(--muted); font-size: 14px; margin: 0 0 10px; text-align: center; line-height: 1.4; }
+.helpbox ol { margin: 0 0 18px; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; font-size: 14px; line-height: 1.4; font-weight: 700; }
+.helpbox b { color: var(--accent); }
+.modal { z-index: 65; }
 /* Responsive */
 @media (max-width: 640px) {
   :root { --cw: 62px; --pw: 70px; }

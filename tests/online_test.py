@@ -1,0 +1,122 @@
+"""Full online flow with a stand-in Firebase: rooms, chat, game sync, voice between two
+players (fake mics), voice help screens. Run: python3 tests/online_test.py"""
+import subprocess, sys, time, os, re
+from playwright.sync_api import sync_playwright
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PORT = 8769
+URL = f'http://localhost:{PORT}/'
+srv = subprocess.Popen([sys.executable, '-m', 'http.server', str(PORT), '-d', ROOT], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+time.sleep(1)
+MOCK = open(os.path.join(ROOT, 'tests', 'fbmock.js')).read()
+CONFIG = "export const firebaseConfig = { apiKey: 'test', databaseURL: 'mock' };"
+fails, errors = [], []
+
+def ok(c, m):
+    print(('PASS ' if c else 'FAIL ') + m)
+    if not c: fails.append(m)
+
+def wire(ctx):
+    ctx.route(re.compile(r'https://www\.gstatic\.com/firebasejs/.*'), lambda r: r.fulfill(status=200, content_type='application/javascript', body=MOCK))
+    ctx.route(re.compile(r'.*/firebase-config\.js$'), lambda r: r.fulfill(status=200, content_type='application/javascript', body=CONFIG))
+    ctx.route(re.compile(r'https://fonts\.(googleapis|gstatic)\.com/.*'), lambda r: r.abort())
+
+def page(ctx, name):
+    pg = ctx.new_page()
+    pg.on('pageerror', lambda e: errors.append(f'{name}: {e}'))
+    pg.add_init_script("localStorage.setItem('lc-mute','1')")
+    pg.goto(URL)
+    pg.wait_for_selector('#name')
+    pg.fill('#name', name)
+    return pg
+
+def wait(pred, t=12):
+    end = time.time() + t
+    while time.time() < end:
+        try:
+            if pred(): return True
+        except Exception: pass
+        time.sleep(0.3)
+    return False
+
+JS = 'e => e.click()'
+try:
+    with sync_playwright() as p:
+        b = p.chromium.launch(args=['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required'])
+        ctx = b.new_context(viewport={'width': 1280, 'height': 800})
+        ctx.grant_permissions(['microphone'])
+        wire(ctx)
+        host = page(ctx, 'Host')
+        host.click('#create')
+        href = lambda pg: pg.evaluate('location.href')
+        ok(wait(lambda: re.search(r'room=([A-Z]{4})', href(host))), 'host created a room')
+        code = re.search(r'room=([A-Z]{4})', href(host)).group(1)
+        guest = page(ctx, 'Guest')
+        guest.fill('#code', code); guest.click('#join')
+        ok(wait(lambda: len(host.query_selector_all('.pchip:not(.empty)')) == 2), 'guest appears in host lobby')
+        ok(guest.is_visible('#vjoin') and host.is_visible('#vjoin'), 'voice button shown in online lobby')
+
+        # chat
+        guest.click('#chatbtn'); guest.fill('#chatin', 'hello host'); guest.press('#chatin', 'Enter')
+        ok(wait(lambda: host.is_visible('#unread')), 'host gets unread chat badge')
+
+        # voice in lobby
+        host.eval_on_selector('#vjoin', JS)
+        ok(wait(lambda: host.is_visible('#vmute')), 'host joined voice')
+        guest.eval_on_selector('#vjoin', JS)
+        ok(wait(lambda: guest.is_visible('#vmute')), 'guest joined voice')
+        ok(wait(lambda: host.evaluate("() => [...document.querySelectorAll('.pchip.invoice')].length") == 2), 'both shown as in voice in lobby')
+        ok(wait(lambda: host.query_selector('.pchip.invoice.vwait') is None and guest.query_selector('.pchip.invoice.vwait') is None, 20), 'voice connected (no ⏳ left)')
+        ok(wait(lambda: host.query_selector('.pchip.speaking') is not None, 15), 'talking indicator lights up (fake mic tone)')
+
+        # start the game, voice should carry over
+        host.eval_on_selector('#start', JS)
+        ok(wait(lambda: guest.query_selector('.seat') is not None and host.query_selector('.seat') is not None), 'game started on both screens')
+        ok(wait(lambda: guest.query_selector('.seat.invoice') is not None), 'voice badge on seat in game')
+        ok(wait(lambda: guest.query_selector('.seat.speaking') is not None or host.query_selector('.seat.speaking') is not None, 15), 'talking glow at the table')
+        host.screenshot(path=os.path.join(ROOT, 'tests', 'v6-online-voice.png'))
+
+        # mute
+        guest.eval_on_selector('#vmute', JS)
+        ok(wait(lambda: host.query_selector('.seat.invoice.vmuted') is not None), 'mute shows 🔇 to others')
+
+        # a move syncs
+        def play_any():
+            for pg in (host, guest):
+                c = pg.query_selector('.hand .card.playable')
+                if c: c.evaluate(JS); return pg
+                if pg.query_selector('#deck.can'): pg.eval_on_selector('#deck', JS); return pg
+        before = host.evaluate("() => document.querySelectorAll('#discard .card').length")
+        mover = play_any(); time.sleep(1.5)
+        if mover and mover.is_visible('#picker'): mover.click('.wq.r'); time.sleep(1)
+        ok(mover is not None, 'someone could move')
+
+        # leave voice
+        guest.eval_on_selector('#vleave', JS)
+        ok(wait(lambda: host.query_selector('.seat.invoice') is None), 'leaving voice clears badge for others')
+
+        # help screens: in-app browser
+        ctx2 = b.new_context(user_agent='Mozilla/5.0 (Linux; Android 13; Pixel 7; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/120.0 Mobile Safari/537.36 WhatsApp/2.24', viewport={'width': 390, 'height': 844})
+        wire(ctx2)
+        w = page(ctx2, 'WA')
+        w.click('#create'); wait(lambda: w.is_visible('#vjoin'))
+        w.eval_on_selector('#vjoin', JS)
+        ok(wait(lambda: w.query_selector('.voicehelp h3') is not None and 'Chrome or Safari' in w.inner_text('.voicehelp h3')), 'in-app browser gets "open in Chrome/Safari" help')
+        w.screenshot(path=os.path.join(ROOT, 'tests', 'v6-help-inapp.png'))
+
+        # help screens: mic blocked / busy (simulate the errors real browsers give)
+        for err, expect in [('NotAllowedError', 'blocked'), ('NotReadableError', 'busy')]:
+            cx = b.new_context(viewport={'width': 390, 'height': 844})
+            wire(cx)
+            cx.add_init_script(f"navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('x', '{err}'))")
+            x = page(cx, 'NoMic')
+            x.click('#create'); wait(lambda: x.is_visible('#vjoin'))
+            x.eval_on_selector('#vjoin', JS)
+            ok(wait(lambda: x.query_selector('.voicehelp h3') is not None and expect in x.inner_text('.voicehelp h3').lower()), f'{err} shows the "{expect}" help screen')
+            x.screenshot(path=os.path.join(ROOT, 'tests', f'v6-help-{expect}.png'))
+            cx.close()
+        b.close()
+finally:
+    srv.terminate()
+print('page errors', errors)
+print('FAILED' if fails or errors else 'ALL PASSED', fails)

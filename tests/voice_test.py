@@ -49,6 +49,14 @@ try:
             if pages['pA'].evaluate('snap()')['conn'].get('pC') == 'connected': break
             time.sleep(0.5)
         ok(pages['pA'].evaluate('snap()')['conn'].get('pC') == 'connected', 'rejoining reconnects')
+        # unreachable player: every ICE candidate between pD and pE is lost
+        ctx2 = b.new_context(); ctx2.grant_permissions(['microphone'])
+        d = ctx2.new_page(); d.goto('http://localhost:8768/tests/voice-test.html?id=pD&dropIceTo=pE'); time.sleep(0.3)
+        e = ctx2.new_page(); e.goto('http://localhost:8768/tests/voice-test.html?id=pE&dropIceTo=pD'); time.sleep(0.3)
+        d.evaluate('voice.join()'); time.sleep(0.5); e.evaluate('voice.join()')
+        t0 = time.time()
+        while time.time() - t0 < 70 and 'pE' not in d.evaluate('peerFails'): time.sleep(1)
+        ok(d.evaluate('snap()')['conn'].get('pE') == 'failed' and 'pE' in d.evaluate('peerFails'), f'unreachable player marked failed after retries ({time.time()-t0:.0f}s)')
         b.close()
 finally:
     srv.terminate()

@@ -11,7 +11,9 @@
 const DEFAULT_ICE = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }];
 const SPEAK_THRESHOLD = 0.035;
 
-export function createVoice({ me, transport, iceServers = DEFAULT_ICE, onChange = () => {}, onError = () => {} }) {
+// onError(message, code) codes: unsupported | blocked | nomic | busy | play
+// onPeerFail(id): couldn't connect to that player after retries.
+export function createVoice({ me, transport, iceServers = DEFAULT_ICE, onChange = () => {}, onError = () => {}, onPeerFail = () => {} }) {
   const sid = Math.random().toString(36).slice(2, 10); // this join session
   let stream = null;
   let ctx = null;
@@ -21,7 +23,9 @@ export function createVoice({ me, transport, iceServers = DEFAULT_ICE, onChange 
   let unsubs = [];
   let watchUnsub = null;
   let meterTimer = null;
-  const peers = new Map(); // id -> { pc, sid, audio, analyser, pendingIce, state }
+  const peers = new Map(); // id -> { pc, sid, audio, analyser, pendingIce, state, timer }
+  const attempts = new Map(); // id -> redial count
+  let joining = false;
   const speaking = new Set();
   const audioBox = document.createElement('div');
   audioBox.style.display = 'none';
@@ -61,6 +65,8 @@ export function createVoice({ me, transport, iceServers = DEFAULT_ICE, onChange 
   function closePeer(id) {
     const p = peers.get(id);
     if (!p) return;
+    clearTimeout(p.timer);
+    clearTimeout(p.dcTimer);
     try { p.pc.close(); } catch {}
     p.audio?.remove();
     peers.delete(id);
@@ -70,8 +76,10 @@ export function createVoice({ me, transport, iceServers = DEFAULT_ICE, onChange 
   function makePeer(id, theirSid) {
     closePeer(id);
     const pc = new RTCPeerConnection({ iceServers });
-    const p = { pc, sid: theirSid, audio: null, analyser: null, pendingIce: [], state: 'connecting' };
+    const p = { pc, sid: theirSid, audio: null, analyser: null, pendingIce: [], state: 'connecting', timer: null };
     peers.set(id, p);
+    // Callers retry quickly; the answering side waits longer (the caller may still be retrying).
+    p.timer = setTimeout(() => { if (peers.get(id) === p && p.state !== 'connected') retry(id, p); }, me < id ? 15000 : 40000);
     stream.getTracks().forEach((t) => pc.addTrack(t, stream));
     pc.onicecandidate = (e) => { if (e.candidate) transport.send(id, { from: me, fromSid: sid, toSid: theirSid, type: 'ice', data: e.candidate.toJSON() }); };
     pc.ontrack = (e) => {
@@ -83,19 +91,31 @@ export function createVoice({ me, transport, iceServers = DEFAULT_ICE, onChange 
         audioBox.append(p.audio);
       }
       p.audio.srcObject = rs;
-      p.audio.play?.().catch(() => onError('Tap anywhere to hear voice chat.'));
+      p.audio.play?.().catch(() => onError('Tap anywhere on the screen to hear voice chat.', 'play'));
       p.analyser = analyserFor(rs);
     };
     pc.onconnectionstatechange = () => {
-      p.state = pc.connectionState;
+      if (peers.get(id) !== p) return;
+      const st = pc.connectionState;
+      p.state = st === 'new' ? 'connecting' : st;
+      clearTimeout(p.dcTimer);
+      if (st === 'connected') { clearTimeout(p.timer); attempts.delete(id); }
+      else if (st === 'failed') { clearTimeout(p.timer); setTimeout(() => retry(id, p), 1000); }
+      else if (st === 'disconnected') p.dcTimer = setTimeout(() => { if (peers.get(id) === p && pc.connectionState !== 'connected') retry(id, p); }, 6000);
       emit();
-      if (pc.connectionState === 'failed' && joined && members[id] && me < id) {
-        // Try once more from scratch (only the "caller" side redials).
-        setTimeout(() => { if (joined && members[id] && peers.get(id) === p) call(id, members[id].sid); }, 1500);
-      }
     };
     emit();
     return p;
+  }
+
+  function retry(id, p) {
+    if (peers.get(id) !== p || !joined || !members[id]) return;
+    const n = (attempts.get(id) || 0) + 1;
+    attempts.set(id, n);
+    if (me < id && n <= 2) return call(id, members[id].sid); // redial from scratch
+    p.state = 'failed';
+    emit();
+    onPeerFail(id);
   }
 
   async function call(id, theirSid) {
@@ -114,7 +134,7 @@ export function createVoice({ me, transport, iceServers = DEFAULT_ICE, onChange 
     let p = peers.get(from);
     try {
       if (type === 'offer') {
-        if (!p || p.sid !== fromSid || p.pc.signalingState !== 'stable') p = makePeer(from, fromSid);
+        p = makePeer(from, fromSid); // every offer is a fresh call (first try or a redial)
         await p.pc.setRemoteDescription(data);
         const ans = await p.pc.createAnswer();
         await p.pc.setLocalDescription(ans);
@@ -147,14 +167,28 @@ export function createVoice({ me, transport, iceServers = DEFAULT_ICE, onChange 
 
   const api = {
     async join() {
-      if (joined) return true;
-      if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) { onError("This browser doesn't support voice chat."); return false; }
+      if (joined || joining) return joined;
+      if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) { onError("This browser doesn't support voice chat.", 'unsupported'); return false; }
+      joining = true;
+      emit();
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
+        } catch (e) {
+          if (e && (e.name === 'OverconstrainedError' || e.name === 'TypeError')) stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          else throw e;
+        }
       } catch (e) {
-        onError(e && e.name === 'NotAllowedError' ? 'Microphone blocked — allow it in your browser’s site settings.' : 'No microphone found.');
+        joining = false;
+        emit();
+        const name = e && e.name;
+        if (name === 'NotAllowedError' || name === 'SecurityError' || name === 'PermissionDeniedError') onError('Microphone is blocked.', 'blocked');
+        else if (name === 'NotReadableError' || name === 'AbortError' || name === 'TrackStartError') onError('Your microphone is being used by another app.', 'busy');
+        else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') onError('No microphone found.', 'nomic');
+        else onError(`Couldn't start the microphone (${name || 'unknown error'}).`, 'unsupported');
         return false;
       }
+      joining = false;
       try { ctx = ctx || new (window.AudioContext || window.webkitAudioContext)(); ctx.resume?.(); } catch {}
       localAnalyser = analyserFor(stream);
       joined = true;
@@ -195,7 +229,7 @@ export function createVoice({ me, transport, iceServers = DEFAULT_ICE, onChange 
     state() {
       const conn = {};
       for (const [id, p] of peers) conn[id] = p.state;
-      return { joined, muted, members: { ...members }, speaking: new Set(speaking), conn };
+      return { joined, joining, muted, members: { ...members }, speaking: new Set(speaking), conn };
     },
     async destroy() { await api.leave(); try { watchUnsub && watchUnsub(); } catch {} watchUnsub = null; audioBox.remove(); },
   };

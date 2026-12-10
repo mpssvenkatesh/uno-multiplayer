@@ -4,6 +4,7 @@
 // Test harness: same voice.js, but signaling over BroadcastChannel between tabs.
 import { createVoice } from '../voice.js';
 const me = new URLSearchParams(location.search).get('id');
+const drop = new URLSearchParams(location.search).get('dropIceTo'); // simulate a blocking network
 const bc = new BroadcastChannel('voice-test');
 let members = {}, memberCbs = [], sigCbs = [];
 const fire = () => memberCbs.forEach((cb) => cb({ ...members }));
@@ -16,14 +17,15 @@ const transport = {
   setMember: async (id, val) => { members[id] = val; fire(); bc.postMessage({ kind: 'member', id, val }); },
   removeMember: async (id) => { delete members[id]; fire(); bc.postMessage({ kind: 'member', id, val: null }); },
   onMembers: (cb) => { memberCbs.push(cb); cb({ ...members }); return () => (memberCbs = memberCbs.filter((x) => x !== cb)); },
-  send: (to, msg) => bc.postMessage({ kind: 'signal', to, key: Math.random().toString(36).slice(2), msg }),
+  send: (to, msg) => (msg.type === 'ice' && to === drop) ? null : bc.postMessage({ kind: 'signal', to, key: Math.random().toString(36).slice(2), msg }),
   onSignal: (id, cb) => { sigCbs.push(cb); return () => (sigCbs = sigCbs.filter((x) => x !== cb)); },
   ack: () => {},
   cleanupOnDisconnect: () => {},
 };
 bc.postMessage({ kind: 'hello' });
 window.log = [];
-window.voice = createVoice({ me, transport, iceServers: [], onChange: (s) => (window.vstate = s), onError: (e) => window.log.push(e) });
+window.peerFails = [];
+window.voice = createVoice({ me, transport, iceServers: [], onChange: (s) => (window.vstate = s), onError: (e) => window.log.push(e), onPeerFail: (id) => window.peerFails.push(id) });
 window.snap = () => ({ joined: window.vstate?.joined, muted: window.vstate?.muted, members: Object.keys(window.vstate?.members || {}).sort(), conn: window.vstate?.conn, speaking: [...(window.vstate?.speaking || [])].sort(), log: window.log });
 </script>
 </body></html>

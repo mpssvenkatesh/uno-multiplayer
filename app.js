@@ -1037,6 +1037,38 @@ function bubble(id, text, ms = 1800, chat = false) {
 /* ---- voice chat ---- */
 let voice = null;
 let vstate = null;
+const voiceFailToasted = new Set();
+const isInAppBrowser = () => {
+  const ua = navigator.userAgent || '';
+  return /FBAN|FBAV|FB_IAB|Instagram|Line\/|WhatsApp|Telegram|Snapchat|MicroMessenger|; wv\)/i.test(ua) || (/iPhone|iPad|iPod/.test(ua) && !/Safari\//.test(ua) && !/CriOS|FxiOS|EdgiOS/.test(ua));
+};
+const VOICE_HELP = {
+  inapp: ['Open the game in Chrome or Safari', "You opened this link inside an app (like WhatsApp, Instagram or Telegram). Those apps don't let websites use the microphone.", ['Tap the <b>⋮</b> or <b>⋯</b> menu at the top and choose <b>Open in browser</b> / <b>Open in Chrome</b> / <b>Open in Safari</b>.', 'Or tap <b>Copy link</b> below and paste it into Chrome or Safari.', 'The link opens the same room (if the game already started, you\u2019ll join the next round).'], true],
+  blocked: ['Microphone is blocked', 'Your browser is set to block the microphone for this game. Allow it, then tap Try again:', ['<b>Android (Chrome):</b> tap the icon left of the web address → <b>Permissions</b> → <b>Microphone</b> → Allow.', '<b>iPhone (Safari):</b> tap <b>aA</b> in the address bar → <b>Website Settings</b> → <b>Microphone</b> → Allow.', '<b>iPhone (Chrome):</b> open iPhone <b>Settings → Chrome</b> → turn on <b>Microphone</b>.', '<b>Laptop:</b> click the icon left of the web address → <b>Microphone</b> → Allow.', 'If it still fails, reload the page and try again.'], false],
+  busy: ['Microphone is busy', 'Another app is using your microphone.', ['End any phone, WhatsApp, Zoom or Meet call.', 'Close other tabs or apps that record audio.', 'Then tap Try again.'], false],
+  nomic: ['No microphone found', "This device didn't report a microphone.", ['Plug in a headset or check that your mic is turned on.', 'Then tap Try again.'], false],
+  unsupported: ["This browser can't do voice chat", 'Voice chat needs an up-to-date browser.', ['Use the latest <b>Chrome</b> (Android, laptop) or <b>Safari</b> (iPhone).', 'If you opened the link inside an app, open it in your browser instead.'], true],
+};
+function showVoiceHelp(code) {
+  const [title, intro, steps, showCopy] = VOICE_HELP[code];
+  document.querySelector('.voicehelp')?.remove();
+  const m = document.createElement('div');
+  m.className = 'modal voicehelp';
+  m.innerHTML = `<div class="glass helpbox"><div class="helpicon">🎙️</div><h3>${title}</h3><p>${intro}</p><ol>${steps.map((x) => `<li>${x}</li>`).join('')}</ol>
+    <div class="stack">${code === 'inapp' || code === 'unsupported' ? '' : '<button class="btn" data-a="retry">Try again</button>'}${showCopy ? '<button class="btn blue" data-a="copy">🔗 Copy link</button>' : ''}<button class="btn ghost" data-a="close">Close</button></div></div>`;
+  m.onclick = async (e) => {
+    const a = e.target.closest('[data-a]')?.dataset.a;
+    if (e.target === m || a === 'close') m.remove();
+    if (a === 'copy') navigator.clipboard?.writeText(location.href).then(() => toast('Link copied — paste it into Chrome or Safari'), () => toast(location.href));
+    if (a === 'retry') { m.remove(); joinVoice(); }
+  };
+  document.body.append(m);
+}
+async function joinVoice() {
+  if (!voice) return;
+  if (isInAppBrowser()) return showVoiceHelp('inapp');
+  if (await voice.join()) toast('🎙️ You joined voice chat');
+}
 function startVoice(code) {
   stopVoice();
   if (!fb) return;
@@ -1044,7 +1076,12 @@ function startVoice(code) {
     me,
     transport: firebaseVoiceTransport(fb, code),
     onChange: (s) => { const was = vstate; vstate = s; applyVoiceUI(); voiceSounds(was, s); },
-    onError: (msg) => toast(msg),
+    onError: (msg, code) => (VOICE_HELP[code] ? showVoiceHelp(code) : toast(msg)),
+    onPeerFail: (id) => {
+      if (voiceFailToasted.has(id)) return;
+      voiceFailToasted.add(id);
+      toast(`🎙️ Voice can't reach ${nameOf(id)} — their network may be blocking it.`);
+    },
   });
   voice.watch();
 }
@@ -1065,6 +1102,7 @@ function applyVoiceUI() {
   const s = vstate || { joined: false, muted: false, members: {}, speaking: new Set() };
   const count = Object.keys(s.members || {}).length;
   $('#vjoin').hidden = s.joined;
+  $('#vjoin').classList.toggle('busy', !!s.joining);
   $('#vmute').hidden = !s.joined;
   $('#vleave').hidden = !s.joined;
   $('#vmute').textContent = s.muted ? '🔇' : '🎙️';
@@ -1079,10 +1117,15 @@ function applyVoiceUI() {
     el.classList.toggle('invoice', !!m);
     el.classList.toggle('vmuted', !!m?.muted);
     el.classList.toggle('speaking', !!m && s.speaking?.has(id));
+    // Connection health (only meaningful once I'm in voice myself).
+    const cs = s.joined && m && id !== me ? (s.conn?.[id] || 'connecting') : null;
+    el.classList.toggle('vfail', cs === 'failed');
+    el.classList.toggle('vwait', !!cs && cs !== 'connected' && cs !== 'failed');
+    el.title = cs === 'failed' ? "Voice couldn't connect to this player" : cs && cs !== 'connected' ? 'Voice connecting…' : '';
   });
 }
 (function initVoiceButtons() {
-  $('#vjoin').onclick = async () => { if (voice && (await voice.join())) toast('🎙️ You joined voice chat'); };
+  $('#vjoin').onclick = joinVoice;
   $('#vmute').onclick = () => voice?.setMuted(!vstate?.muted);
   $('#vleave').onclick = () => { voice?.leave(); toast('Left voice chat'); };
 })();
