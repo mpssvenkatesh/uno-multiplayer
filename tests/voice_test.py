@@ -55,7 +55,7 @@ try:
         e = ctx2.new_page(); e.goto('http://localhost:8768/tests/voice-test.html?id=pE&dropIceTo=pD'); time.sleep(0.3)
         d.evaluate('voice.join()'); time.sleep(0.5); e.evaluate('voice.join()')
         t0 = time.time()
-        while time.time() - t0 < 70 and 'pE' not in d.evaluate('peerFails'): time.sleep(1)
+        while time.time() - t0 < 130 and 'pE' not in d.evaluate('peerFails'): time.sleep(1)
         ok(d.evaluate('snap()')['conn'].get('pE') == 'failed' and 'pE' in d.evaluate('peerFails'), f'unreachable player marked failed after retries ({time.time()-t0:.0f}s)')
         b.close()
 finally:

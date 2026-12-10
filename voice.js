@@ -76,12 +76,14 @@ export function createVoice({ me, transport, iceServers = DEFAULT_ICE, onChange 
   function makePeer(id, theirSid) {
     closePeer(id);
     const pc = new RTCPeerConnection({ iceServers });
-    const p = { pc, sid: theirSid, audio: null, analyser: null, pendingIce: [], state: 'connecting', timer: null };
+    const p = { pc, sid: theirSid, audio: null, analyser: null, pendingIce: [], state: 'connecting', timer: null, cand: {}, route: null, tries: (attempts.get(id) || 0) };
     peers.set(id, p);
     // Callers retry quickly; the answering side waits longer (the caller may still be retrying).
-    p.timer = setTimeout(() => { if (peers.get(id) === p && p.state !== 'connected') retry(id, p); }, me < id ? 15000 : 40000);
+    p.timer = setTimeout(() => { if (peers.get(id) === p && p.state !== 'connected') retry(id, p); }, me < id ? 25000 : 80000);
     stream.getTracks().forEach((t) => pc.addTrack(t, stream));
-    pc.onicecandidate = (e) => { if (e.candidate) transport.send(id, { from: me, fromSid: sid, toSid: theirSid, type: 'ice', data: e.candidate.toJSON() }); };
+    pc.onicecandidate = (e) => {
+      if (e.candidate) { const t = e.candidate.type || (/ typ (\w+)/.exec(e.candidate.candidate) || [])[1] || '?'; p.cand[t] = (p.cand[t] || 0) + 1; }
+      if (e.candidate) transport.send(id, { from: me, fromSid: sid, toSid: theirSid, type: 'ice', data: e.candidate.toJSON() }); };
     pc.ontrack = (e) => {
       const rs = e.streams[0] || new MediaStream([e.track]);
       if (!p.audio) {
@@ -99,13 +101,28 @@ export function createVoice({ me, transport, iceServers = DEFAULT_ICE, onChange 
       const st = pc.connectionState;
       p.state = st === 'new' ? 'connecting' : st;
       clearTimeout(p.dcTimer);
-      if (st === 'connected') { clearTimeout(p.timer); attempts.delete(id); }
+      if (st === 'connected') { clearTimeout(p.timer); attempts.delete(id); readRoute(p); }
       else if (st === 'failed') { clearTimeout(p.timer); setTimeout(() => retry(id, p), 1000); }
-      else if (st === 'disconnected') p.dcTimer = setTimeout(() => { if (peers.get(id) === p && pc.connectionState !== 'connected') retry(id, p); }, 6000);
+      // 'disconnected' is usually a short network blip that recovers by itself;
+      // the browser moves to 'failed' if it doesn't, and we redial then.
       emit();
     };
     emit();
     return p;
+  }
+
+  async function readRoute(p) {
+    try {
+      const stats = await p.pc.getStats();
+      let pairId = null;
+      stats.forEach((s) => { if (s.type === 'transport' && s.selectedCandidatePairId) pairId = s.selectedCandidatePairId; });
+      let pair = null;
+      stats.forEach((s) => { if (s.type === 'candidate-pair' && (s.id === pairId || (!pairId && s.nominated && s.state === 'succeeded'))) pair = s; });
+      if (!pair) return;
+      const l = stats.get(pair.localCandidateId), r = stats.get(pair.remoteCandidateId);
+      p.route = `${l?.candidateType || '?'}>${r?.candidateType || '?'}`;
+      emit();
+    } catch {}
   }
 
   function retry(id, p) {
@@ -228,8 +245,12 @@ export function createVoice({ me, transport, iceServers = DEFAULT_ICE, onChange 
     watch() { if (!watchUnsub) watchUnsub = transport.onMembers(onMembers); },
     state() {
       const conn = {};
-      for (const [id, p] of peers) conn[id] = p.state;
-      return { joined, joining, muted, members: { ...members }, speaking: new Set(speaking), conn };
+      const diag = {};
+      for (const [id, p] of peers) {
+        conn[id] = p.state;
+        diag[id] = { s: p.state, route: p.route || null, cand: Object.entries(p.cand).map(([k, v]) => `${k}:${v}`).join(' ') || 'none', tries: p.tries, audio: !!p.audio };
+      }
+      return { joined, joining, muted, members: { ...members }, speaking: new Set(speaking), conn, diag };
     },
     async destroy() { await api.leave(); try { watchUnsub && watchUnsub(); } catch {} watchUnsub = null; audioBox.remove(); },
   };

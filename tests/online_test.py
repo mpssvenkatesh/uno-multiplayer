@@ -95,14 +95,27 @@ try:
         guest.eval_on_selector('#vleave', JS)
         ok(wait(lambda: host.query_selector('.seat.invoice') is None), 'leaving voice clears badge for others')
 
-        # help screens: in-app browser
-        ctx2 = b.new_context(user_agent='Mozilla/5.0 (Linux; Android 13; Pixel 7; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/120.0 Mobile Safari/537.36 WhatsApp/2.24', viewport={'width': 390, 'height': 844})
-        wire(ctx2)
-        w = page(ctx2, 'WA')
+        # voice health report saved
+        diag = host.evaluate(f"() => JSON.parse(localStorage.getItem('fbmock-db'))['uno-voice']['{code}']['diag']")
+        routes = [pr.get('route') for d in diag.values() for pr in (d.get('peers') or {}).values()]
+        ok(len(diag) == 2 and any(routes), f'voice reports saved for both players (routes {routes})')
+
+        # in-app browser WITH a working mic: must join normally (regression check)
+        UA = 'Mozilla/5.0 (Linux; Android 13; Pixel 7; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/120.0 Mobile Safari/537.36 WhatsApp/2.24'
+        cw = b.new_context(user_agent=UA, viewport={'width': 390, 'height': 844}); cw.grant_permissions(['microphone']); wire(cw)
+        w = page(cw, 'WA')
         w.click('#create'); wait(lambda: w.is_visible('#vjoin'))
         w.eval_on_selector('#vjoin', JS)
-        ok(wait(lambda: w.query_selector('.voicehelp h3') is not None and 'Chrome or Safari' in w.inner_text('.voicehelp h3')), 'in-app browser gets "open in Chrome/Safari" help')
-        w.screenshot(path=os.path.join(ROOT, 'tests', 'v6-help-inapp.png'))
+        ok(wait(lambda: w.is_visible('#vmute')) and w.query_selector('.voicehelp') is None, 'in-app browser with working mic joins voice (no help screen)')
+        cw.close()
+        # in-app browser WITHOUT mic access: explain how to open in Chrome/Safari
+        cw = b.new_context(user_agent=UA, viewport={'width': 390, 'height': 844}); wire(cw)
+        cw.add_init_script("navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('x', 'NotAllowedError'))")
+        w = page(cw, 'WA2')
+        w.click('#create'); wait(lambda: w.is_visible('#vjoin'))
+        w.eval_on_selector('#vjoin', JS)
+        ok(wait(lambda: w.query_selector('.voicehelp h3') is not None and 'Chrome or Safari' in w.inner_text('.voicehelp h3')), 'in-app browser without mic gets "open in Chrome/Safari" help')
+        cw.close()
 
         # help screens: mic blocked / busy (simulate the errors real browsers give)
         for err, expect in [('NotAllowedError', 'blocked'), ('NotReadableError', 'busy')]:

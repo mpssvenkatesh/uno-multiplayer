@@ -1038,6 +1038,27 @@ function bubble(id, text, ms = 1800, chat = false) {
 let voice = null;
 let vstate = null;
 const voiceFailToasted = new Set();
+let lastVoiceErr = null;
+let reportTimer = null;
+// Saves a small voice health report to /uno-voice/{code}/diag/{me} so problems
+// from real games can be looked at later in the Firebase console.
+function reportVoice(now = false) {
+  if (!fb || !backend || backend.kind !== 'online') return;
+  if (reportTimer && !now) return; // at most one report every 2.5s
+  clearTimeout(reportTimer);
+  reportTimer = setTimeout(() => {
+    reportTimer = null;
+    if (!backend || backend.kind !== 'online') return;
+    const s = vstate || {};
+    const peers = {};
+    for (const [id, d] of Object.entries(s.diag || {})) peers[id] = { ...d, name: nameOf(id) };
+    fb.set(fb.ref(fb.db, `uno-voice/${backend.code}/diag/${me}`), {
+      name: myName, t: Date.now(), joined: !!s.joined, muted: !!s.muted, err: lastVoiceErr,
+      inApp: isInAppBrowser(), ua: navigator.userAgent.slice(0, 180), online: navigator.onLine,
+      conn: navigator.connection?.effectiveType || null, peers,
+    }).catch(() => {});
+  }, now ? 0 : 2500);
+}
 const isInAppBrowser = () => {
   const ua = navigator.userAgent || '';
   return /FBAN|FBAV|FB_IAB|Instagram|Line\/|WhatsApp|Telegram|Snapchat|MicroMessenger|; wv\)/i.test(ua) || (/iPhone|iPad|iPod/.test(ua) && !/Safari\//.test(ua) && !/CriOS|FxiOS|EdgiOS/.test(ua));
@@ -1066,7 +1087,7 @@ function showVoiceHelp(code) {
 }
 async function joinVoice() {
   if (!voice) return;
-  if (isInAppBrowser()) return showVoiceHelp('inapp');
+  // Try the mic first: some in-app browsers (e.g. WhatsApp on Android) do allow it.
   if (await voice.join()) toast('🎙️ You joined voice chat');
 }
 function startVoice(code) {
@@ -1075,8 +1096,13 @@ function startVoice(code) {
   voice = createVoice({
     me,
     transport: firebaseVoiceTransport(fb, code),
-    onChange: (s) => { const was = vstate; vstate = s; applyVoiceUI(); voiceSounds(was, s); },
-    onError: (msg, code) => (VOICE_HELP[code] ? showVoiceHelp(code) : toast(msg)),
+    onChange: (s) => { const was = vstate; vstate = s; applyVoiceUI(); voiceSounds(was, s); reportVoice(); },
+    onError: (msg, code) => {
+      lastVoiceErr = `${code || ''}: ${msg}`.slice(0, 120);
+      reportVoice(true);
+      if (isInAppBrowser() && ['blocked', 'unsupported', 'nomic'].includes(code)) return showVoiceHelp('inapp');
+      VOICE_HELP[code] ? showVoiceHelp(code) : toast(msg);
+    },
     onPeerFail: (id) => {
       if (voiceFailToasted.has(id)) return;
       voiceFailToasted.add(id);
