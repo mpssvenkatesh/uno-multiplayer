@@ -17,7 +17,11 @@ function clean(v) {
   return v;
 }
 function getAt(d, path) { let cur = d; for (const k of parts(path)) { if (cur == null) return null; cur = cur[k]; } return cur ?? null; }
+// Writes from different tabs take turns (Web Locks), like real Firebase path updates.
 function setAt(path, val) {
+  return navigator.locks.request('fbmock', () => setAtNow(path, val));
+}
+function setAtNow(path, val) {
   const d = load();
   const ks = parts(path);
   if (!ks.length) { save(clean(val) || {}); return notify(); }
@@ -50,10 +54,10 @@ export const initializeApp = () => ({});
 export const getDatabase = () => ({});
 export const ref = (_db, path = '') => ({ path, key: parts(path).pop() || null });
 export const get = async (r) => snap(r.path, getAt(load(), r.path));
-export const set = async (r, v) => setAt(r.path, v);
-export const remove = async (r) => setAt(r.path, null);
-export const update = async (r, obj) => { for (const [k, v] of Object.entries(obj)) setAt(`${r.path}/${k}`, v); };
-export const push = async (r, v) => { const k = Date.now().toString(36).padStart(9, '0') + (seq++).toString(36).padStart(4, '0') + Math.random().toString(36).slice(2, 5); setAt(`${r.path}/${k}`, v); return ref(null, `${r.path}/${k}`); };
+export const set = (r, v) => setAt(r.path, v);
+export const remove = (r) => setAt(r.path, null);
+export const update = async (r, obj) => { for (const [k, v] of Object.entries(obj)) await setAt(`${r.path}/${k}`, v); };
+export const push = async (r, v) => { const k = Date.now().toString(36).padStart(9, '0') + (seq++).toString(36).padStart(4, '0') + Math.random().toString(36).slice(2, 5); await setAt(`${r.path}/${k}`, v); return ref(null, `${r.path}/${k}`); };
 export const serverTimestamp = () => Date.now();
 export function onValue(r, cb) {
   if (r.path === '.info/connected') { setTimeout(() => cb(snap(r.path, true)), 0); return () => {}; }
@@ -69,10 +73,12 @@ export function onChildAdded(r, cb) {
 export function onDisconnect(r) {
   return { remove: () => addEventListener('pagehide', () => setAt(r.path, null)), set: (v) => addEventListener('pagehide', () => setAt(r.path, v)), cancel: () => {} };
 }
-export async function runTransaction(r, fn) {
-  const cur = getAt(load(), r.path);
-  const res = fn(clone(cur));
-  if (res === undefined) return { committed: false, snapshot: snap(r.path, cur) };
-  setAt(r.path, res);
-  return { committed: true, snapshot: snap(r.path, res) };
+export function runTransaction(r, fn) {
+  return navigator.locks.request('fbmock', () => {
+    const cur = getAt(load(), r.path);
+    const res = fn(clone(cur));
+    if (res === undefined) return { committed: false, snapshot: snap(r.path, cur) };
+    setAtNow(r.path, res);
+    return { committed: true, snapshot: snap(r.path, res) };
+  });
 }
