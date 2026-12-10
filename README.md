@@ -8,9 +8,7 @@ A room-code card game with UNO-style rules. Plain HTML/JS + Firebase Realtime Da
 | `index.html`, `style.css` | Page and styling (works on phones) |
 | `app.js` | Rooms, lobby, table UI, Firebase sync, practice-vs-bots mode |
 | `game.js` | All the rules (no Firebase/DOM) |
-| `voice.js` | Phone-to-phone voice (fallback) |
-| `sfuvoice.js` | Voice through Cloudflare's voice server |
-| `api/sfu.js` | Vercel function that talks to Cloudflare with the secret key |
+| `voice.js` | Voice chat (WebRTC between players + Firebase to connect them) |
 | `firebase-config.js` | **Paste your Firebase config here** |
 | `database.rules.json` | Realtime Database rules (`uno-rooms`, `uno-voice`, plus bingo's `rooms`) |
 
@@ -20,7 +18,7 @@ A room-code card game with UNO-style rules. Plain HTML/JS + Firebase Realtime Da
 2. **Rules** — Realtime Database → Rules. If the project already has bingo rules, *add* the `"uno-rooms"` block next to them instead of replacing everything.
 3. **Deploy** — in Vercel: *Add New → Project → Import* `uno-multiplayer` (Framework preset: *Other*, no build command, output directory left blank). Every push to `main` redeploys.
 4. **Run locally** — `npm run dev`, then open http://localhost:5173 (opening `index.html` directly won't work because of ES modules).
-5. **Rules check** — `npm test` simulates 4,200 bot games (2–15 players, with and without house rules), checks no cards are lost or duplicated, and checks each stacking/doubles rule. `python3 tests/ui3.py` plays rounds in a real browser and `python3 tests/voice_test.py` connects 3 tabs with real WebRTC audio, and `python3 tests/online_test.py` runs the whole online flow (rooms, chat, game, voice, help screens) against an in-browser stand-in for Firebase (all need Playwright). `python3 tests/sfu_test.py` runs 3 players through a fake Cloudflare voice server (`TONE=1` isolates the client), and `node tests/sfu_api.mjs` checks the Vercel function.
+5. **Rules check** — `npm test` simulates 4,200 bot games (2–15 players, with and without house rules), checks no cards are lost or duplicated, and checks each stacking/doubles rule. `python3 tests/ui3.py` plays rounds in a real browser and `python3 tests/voice_test.py` connects 3 tabs with real WebRTC audio, and `python3 tests/online_test.py` runs the whole online flow (rooms, chat, game, voice, help screens) against an in-browser stand-in for Firebase (all need Playwright).
 
 Practice mode (you + 1–14 bots) works even before Firebase is set up.
 
@@ -33,8 +31,8 @@ Practice mode (you + 1–14 bots) works even before Firebase is set up.
 - **Emoji reactions** (😂 🔥 😡 😱 👏 💀) float up from a player's seat for everyone in the room; bots react too in practice mode.
 - **Room chat** — 💬 button in the lobby and during games. Messages also pop up as speech bubbles over the sender's seat, with an unread badge when the panel is closed and quick-chat buttons (gg 🤝, rematch?, …). Rooms keep the last ~50 messages; chat is deleted with the room. Bots answer back in practice mode.
 - **Voice chat** — tap the green 🎙️ in an online room (lobby or game) to talk; 🎙️/🔇 mute (red banner when muted), 📞 hang up, avatars glow green while someone talks.
-  - **Cloudflare voice server (when configured):** each player sends their voice once to Cloudflare's Realtime SFU, which forwards it to everyone — works on mobile networks that block phone-to-phone calls, and stays light on phones in a 15-player game. Free up to 1,000 GB/month. Needs `CF_SFU_APP_ID` and `CF_SFU_APP_SECRET` in Vercel → Settings → Environment Variables (optional `CF_TURN_KEY_ID` / `CF_TURN_KEY_TOKEN` for a TURN fallback). The secret stays on Vercel (`api/sfu.js`); the browser never sees it.
-  - **Without those settings** it falls back to direct phone-to-phone voice (fine on most home Wi-Fi, often blocked on mobile data).
+  - Audio goes straight between players' browsers (WebRTC); Firebase only introduces them. Each stream is kept light (24 kbps mono Opus with silence suppression), because in a 15-player room each phone sends its voice to 14 others.
+  - A few strict networks (some mobile data, school/office Wi-Fi) block direct connections; those players get a ⚠️. Only a relay server would fix that.
   - If voice won't start, a help screen explains the fix (link opened inside WhatsApp/Instagram/Telegram, blocked or busy microphone). A ⚠️ on an avatar means voice couldn't reach that player.
 - Built-in sound effects with no audio files (mute button in the top bar). Works on phones and respects "reduce motion".
 - Fonts: Lilita One + Nunito from Google Fonts. If they can't load, the game falls back to system fonts.

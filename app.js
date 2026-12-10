@@ -1,7 +1,6 @@
 import * as G from './game.js';
 import { firebaseConfig } from './firebase-config.js';
 import { createVoice, firebaseVoiceTransport } from './voice.js';
-import { createSfuVoice, sfuConfig } from './sfuvoice.js';
 
 const ROOT = 'uno-rooms';
 const $ = (s, el = document) => el.querySelector(s);
@@ -1092,15 +1091,10 @@ async function joinVoice() {
   // Try the mic first: some in-app browsers (e.g. WhatsApp on Android) do allow it.
   if (await voice.join()) { joinedAt = Date.now(); toast("🎙️ You're live — everyone in voice can hear you"); }
 }
-let sfuCfg = null;
-async function startVoice(code) {
+function startVoice(code) {
   stopVoice();
   if (!fb) return;
-  // Use Cloudflare's voice server when it's configured on Vercel; otherwise phone-to-phone.
-  if (!sfuCfg) sfuCfg = await sfuConfig();
-  if (!backend || backend.code !== code || voice) return;
-  const make = sfuCfg.enabled ? (o) => createSfuVoice({ ...o, iceServers: sfuCfg.iceServers }) : createVoice;
-  voice = make({
+  voice = createVoice({
     me,
     transport: firebaseVoiceTransport(fb, code),
     onChange: (s) => { const was = vstate; vstate = s; applyVoiceUI(); voiceSounds(was, s); reportVoice(); },

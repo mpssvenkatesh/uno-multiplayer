@@ -10,6 +10,32 @@
 
 const DEFAULT_ICE = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }];
 const SPEAK_THRESHOLD = 0.035;
+// Big rooms are a full mesh (each phone sends its voice to every other player),
+// so keep each stream light: 24 kbps mono Opus, and DTX so silence costs ~nothing.
+const VOICE_BITRATE = 24000;
+export function tuneOpus(sdp) {
+  const m = /a=rtpmap:(\d+) opus\/48000/i.exec(sdp);
+  if (!m) return sdp;
+  const pt = m[1];
+  const want = { usedtx: '1', maxaveragebitrate: String(VOICE_BITRATE), stereo: '0', 'sprop-stereo': '0', useinbandfec: '1' };
+  const re = new RegExp(`a=fmtp:${pt} ([^\\r\\n]*)`);
+  const f = re.exec(sdp);
+  if (!f) return sdp.replace(new RegExp(`(a=rtpmap:${pt} [^\\r\\n]*\\r?\\n)`), `$1a=fmtp:${pt} ${Object.entries(want).map(([k, v]) => `${k}=${v}`).join(';')}\r\n`);
+  const params = new Map(f[1].split(';').filter(Boolean).map((kv) => { const [k, ...v] = kv.split('='); return [k.trim(), v.join('=')]; }));
+  for (const [k, v] of Object.entries(want)) params.set(k, v);
+  return sdp.replace(f[0], `a=fmtp:${pt} ${[...params].map(([k, v]) => `${k}=${v}`).join(';')}`);
+}
+async function capBitrate(pc) {
+  for (const s of pc.getSenders()) {
+    if (s.track?.kind !== 'audio') continue;
+    try {
+      const p = s.getParameters();
+      if (!p.encodings || !p.encodings.length) p.encodings = [{}];
+      p.encodings[0].maxBitrate = VOICE_BITRATE;
+      await s.setParameters(p);
+    } catch {}
+  }
+}
 
 // onError(message, code) codes: unsupported | blocked | nomic | busy | play
 // onPeerFail(id): couldn't connect to that player after retries.
@@ -101,7 +127,7 @@ export function createVoice({ me, transport, iceServers = DEFAULT_ICE, onChange 
       const st = pc.connectionState;
       p.state = st === 'new' ? 'connecting' : st;
       clearTimeout(p.dcTimer);
-      if (st === 'connected') { clearTimeout(p.timer); attempts.delete(id); readRoute(p); }
+      if (st === 'connected') { clearTimeout(p.timer); attempts.delete(id); readRoute(p); capBitrate(pc); }
       else if (st === 'failed') { clearTimeout(p.timer); setTimeout(() => retry(id, p), 1000); }
       // 'disconnected' is usually a short network blip that recovers by itself;
       // the browser moves to 'failed' if it doesn't, and we redial then.
@@ -138,9 +164,10 @@ export function createVoice({ me, transport, iceServers = DEFAULT_ICE, onChange 
   async function call(id, theirSid) {
     const p = makePeer(id, theirSid);
     try {
-      const offer = await p.pc.createOffer();
+      const o = await p.pc.createOffer();
+      const offer = { type: o.type, sdp: tuneOpus(o.sdp) };
       await p.pc.setLocalDescription(offer);
-      transport.send(id, { from: me, fromSid: sid, toSid: theirSid, type: 'offer', data: { type: offer.type, sdp: offer.sdp } });
+      transport.send(id, { from: me, fromSid: sid, toSid: theirSid, type: 'offer', data: offer });
     } catch (e) { onError('Voice connection failed.'); }
   }
 
@@ -153,9 +180,10 @@ export function createVoice({ me, transport, iceServers = DEFAULT_ICE, onChange 
       if (type === 'offer') {
         p = makePeer(from, fromSid); // every offer is a fresh call (first try or a redial)
         await p.pc.setRemoteDescription(data);
-        const ans = await p.pc.createAnswer();
+        const a = await p.pc.createAnswer();
+        const ans = { type: a.type, sdp: tuneOpus(a.sdp) };
         await p.pc.setLocalDescription(ans);
-        transport.send(from, { from: me, fromSid: sid, toSid: fromSid, type: 'answer', data: { type: ans.type, sdp: ans.sdp } });
+        transport.send(from, { from: me, fromSid: sid, toSid: fromSid, type: 'answer', data: ans });
         for (const c of p.pendingIce.splice(0)) await p.pc.addIceCandidate(c).catch(() => {});
       } else if (type === 'answer') {
         if (p && p.sid === fromSid && p.pc.signalingState === 'have-local-offer') {

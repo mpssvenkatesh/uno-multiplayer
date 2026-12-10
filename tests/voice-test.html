@@ -1,5 +1,18 @@
 <!DOCTYPE html>
 <html><body>
+<script>
+// record every peer connection so the test can read bitrate stats
+window.pcs = [];
+const _PC = window.RTCPeerConnection;
+window.RTCPeerConnection = function (...a) { const p = new _PC(...a); window.pcs.push(p); return p; };
+window.RTCPeerConnection.prototype = _PC.prototype;
+window.kbps = async (ms = 3000) => {
+  const sum = async () => { let b = 0; for (const p of pcs) { if (p.connectionState !== 'connected') continue; (await p.getStats()).forEach((r) => { if (r.type === 'outbound-rtp' && r.kind === 'audio') b += r.bytesSent; }); } return b; };
+  const live = pcs.filter((p) => p.connectionState === 'connected').length;
+  const a = await sum(); await new Promise((r) => setTimeout(r, ms)); const b = await sum();
+  return { streams: live, kbpsPerStream: live ? Math.round(((b - a) * 8) / (ms / 1000) / 1000 / live) : 0, dtx: pcs.some((p) => /usedtx=1/.test(p.localDescription?.sdp || '')) };
+};
+</script>
 <script type="module">
 // Test harness: same voice.js, but signaling over BroadcastChannel between tabs.
 import { createVoice } from '../voice.js';

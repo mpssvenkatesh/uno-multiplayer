@@ -34,6 +34,9 @@ try:
                 heard |= {(k, x) for x in v.evaluate('snap()')['speaking'] if x != k}
             time.sleep(0.2)
         ok(len({h for _, h in heard}) == 3, f'remote audio detected for all 3 speakers ({sorted(heard)[:6]}...)')
+        bw = pages['pA'].evaluate('kbps(4000)')
+        print('   bandwidth:', bw)
+        ok(bw['dtx'] and bw['streams'] == 2 and 0 < bw['kbpsPerStream'] <= 36, f"each voice stream is light ({bw['kbpsPerStream']} kbps, was ~40-50 by default)")
         pages['pB'].evaluate('voice.setMuted(true)'); time.sleep(1.5)
         ok(pages['pA'].evaluate('snap()')['conn'].get('pB') == 'connected', 'mute keeps connection')
         heardB = False
