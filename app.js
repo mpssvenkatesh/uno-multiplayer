@@ -14,6 +14,13 @@ const COLOR_HEX = { r: '#ff3b4f', y: '#ffc928', g: '#1fc26b', b: '#2f8cff' };
 // Each browser tab is its own player (sessionStorage survives refresh).
 const me = sessionStorage.getItem('lc-id') || (() => { const id = 'p' + Math.random().toString(36).slice(2, 10); sessionStorage.setItem('lc-id', id); return id; })();
 let myName = localStorage.getItem('lc-name') || '';
+function savedRules() {
+  try { return { ...G.DEFAULT_RULES, ...JSON.parse(localStorage.getItem('lc-rules') || '{}') }; } catch { return { ...G.DEFAULT_RULES }; }
+}
+const RULE_INFO = {
+  stack: ['Stack +2 / +4', '+2 on +2, +4 on +2 or +4 — next player stacks or takes it all'],
+  multi: ['Play doubles', 'Play all cards with the same number in one go'],
+};
 
 let backend = null; // { kind, code, transact(fn), listen(), stop() }
 let room = null; // latest room snapshot
@@ -150,7 +157,7 @@ async function createRoom() {
     const code = newCode();
     const res = await f.runTransaction(f.ref(f.db, `${ROOT}/${code}`), (r) => {
       if (r) return; // taken
-      return { host: me, status: 'lobby', created: Date.now(), players: { [me]: { name: myName, joined: Date.now(), wins: 0 } } };
+      return { host: me, status: 'lobby', created: Date.now(), settings: savedRules(), players: { [me]: { name: myName, joined: Date.now(), wins: 0 } } };
     });
     if (res.committed) return enterRoom(code);
   }
@@ -188,7 +195,7 @@ function startPractice(bots) {
   if (!saveName()) return;
   const players = { [me]: { name: myName, joined: 0, wins: 0 } };
   for (let i = 0; i < bots; i++) players['bot' + i] = { name: BOT_NAMES[i], joined: i + 1, wins: 0, bot: true };
-  room = { host: me, status: 'lobby', players, presence: {} };
+  room = { host: me, status: 'lobby', players, presence: {}, settings: savedRules() };
   backend = {
     kind: 'local',
     code: 'PRACTICE',
@@ -228,7 +235,7 @@ function scheduleBots() {
       const m = G.botMove(gg, id);
       if (m.type === 'play') {
         if (m.callFirst && !gg.called[id]) return G.callLast(gg, id); // call now, play next tick
-        const e = G.playCard(gg, id, m.index, m.color);
+        const e = G.playCards(gg, id, m.indices, m.color);
         if (!e) creditWin(r);
         return e;
       }
@@ -258,15 +265,30 @@ const actions = {
     if (r.host !== me) return 'Only the host can start.';
     const ps = playerList(r);
     if (ps.length < 2) return 'Need at least 2 players.';
-    r.game = G.newGame(ps.map((p) => p.id), Object.fromEntries(ps.map((p) => [p.id, p.name])));
+    r.game = G.newGame(ps.map((p) => p.id), Object.fromEntries(ps.map((p) => [p.id, p.name])), { ...G.DEFAULT_RULES, ...(r.settings || {}) });
     r.status = 'playing';
     return null;
   }),
   toLobby: () => backend.transact((r) => { if (r.host !== me) return 'Only the host can do that.'; r.status = 'lobby'; r.game = null; return null; }),
-  play: (card, i, color) => backend.transact((r) => {
+  setRule: (key, val) => {
+    localStorage.setItem('lc-rules', JSON.stringify({ ...savedRules(), [key]: val }));
+    return backend.transact((r) => {
+      if (r.host !== me) return 'Only the host can change rules.';
+      r.settings = { ...G.DEFAULT_RULES, ...(r.settings || {}), [key]: val };
+      return null;
+    });
+  },
+  play: (cards, idxs, color) => backend.transact((r) => {
+    // Re-find the cards in case the hand shifted since the tap.
     const h = r.game.hands[me] || [];
-    if (h[i] !== card) i = r.game.pending === me ? h.length - 1 : h.indexOf(card); // state moved on
-    const e = G.playCard(r.game, me, i, color);
+    const used = new Set();
+    const fixed = cards.map((c, k) => {
+      let i = idxs[k];
+      if (h[i] !== c || used.has(i)) i = r.game.pending === me && cards.length === 1 ? h.length - 1 : h.findIndex((x, j) => x === c && !used.has(j));
+      used.add(i);
+      return i;
+    });
+    const e = G.playCards(r.game, me, fixed, color);
     if (!e) creditWin(r);
     return e;
   }),
@@ -461,8 +483,10 @@ function renderHome() {
         <div class="stepper"><button id="minus" aria-label="Fewer bots">−</button><span id="botn"></span><button id="plus" aria-label="More bots">+</button></div>
         <button class="btn ghost" id="practice" style="flex:1">Play</button>
       </div>
+      <div class="rules compact">${Object.entries(RULE_INFO).map(([k, [t]]) => `<label class="rule"><span class="rt"><b>${t}</b></span><input type="checkbox" data-prule="${k}" ${savedRules()[k] ? 'checked' : ''} /><span class="sw"></span></label>`).join('')}</div>
     </div>
   </div>`;
+  app.querySelectorAll('[data-prule]').forEach((cb) => (cb.onchange = () => localStorage.setItem('lc-rules', JSON.stringify({ ...savedRules(), [cb.dataset.prule]: cb.checked }))));
   const showN = () => ($('#botn').textContent = `${botN} bot${botN > 1 ? 's' : ''}`);
   showN();
   $('#minus').onclick = () => { botN = Math.max(1, botN - 1); showN(); };
@@ -498,6 +522,10 @@ function renderLobby() {
       <div class="label">Players · ${ps.length}/${G.MAX_PLAYERS}</div>
       <div class="lgrid">${chips}${'<div class="pchip empty">waiting…</div>'.repeat(empties)}</div>
     </div>
+    <div class="glass">
+      <div class="label">House rules${isHost ? '' : ' · set by host'}</div>
+      <div class="rules">${Object.entries(RULE_INFO).map(([k, [t, d]]) => `<label class="rule ${isHost ? '' : 'ro'}"><span class="rt"><b>${t}</b><small>${d}</small></span><input type="checkbox" data-rule="${k}" ${room.settings?.[k] !== false ? 'checked' : ''} ${isHost ? '' : 'disabled'} /><span class="sw"></span></label>`).join('')}</div>
+    </div>
     ${isHost
       ? `<button class="btn big" id="start" ${ps.length < 2 ? 'disabled' : ''}>${ps.length < 2 ? 'Need 2+ players' : `▶ Deal cards (${ps.length} players)`}</button>`
       : '<p class="waiting">Waiting for the host to deal<span class="dots"></span></p>'}
@@ -507,6 +535,7 @@ function renderLobby() {
   $('#start') && ($('#start').onclick = actions.start);
   $('#leave').onclick = actions.leave;
   app.querySelectorAll('[data-kick]').forEach((b) => (b.onclick = () => actions.kick(b.dataset.kick)));
+  app.querySelectorAll('[data-rule]').forEach((cb) => (cb.onchange = () => actions.setRule(cb.dataset.rule, cb.checked)));
 }
 
 /* ================= Game screen ================= */
@@ -517,6 +546,7 @@ function buildGame() {
     <header class="topbar">
       <span class="chip">${backend.kind === 'online' ? '<span class="live"></span>' : ''}Room <b>${esc(backend.code)}</b></span>
       <span class="chip hide-sm" id="pcount"></span>
+      <span class="chip hide-sm" id="ruleschip"></span>
       <span class="spacer"></span>
       <button class="iconbtn" id="snd" title="Sound"></button>
       <button class="iconbtn" id="leave" title="Leave">⏻</button>
@@ -534,9 +564,10 @@ function buildGame() {
         </svg>
         <div class="deck" id="deck" role="button" aria-label="Draw a card">
           ${('<div class="card down"><div class="inner">' + BACK_HTML + '</div></div>').repeat(3)}
-          <span class="tip">Draw</span><span class="cnt" id="deckcnt"></span>
+          <span class="tip" id="decktip">Draw</span><span class="cnt" id="deckcnt"></span>
         </div>
         <div class="discard" id="discard"><span class="colorname" id="colorname"></span></div>
+        <div class="stackbadge" id="stackbadge" hidden></div>
       </div>
       <div class="status" id="status"></div>
       <div id="seats"></div>
@@ -549,6 +580,7 @@ function buildGame() {
             <button class="reactbtn" id="reactbtn" aria-label="Send a reaction">😄</button>
             <div class="tray" id="tray">${EMOJIS.map((e) => `<button data-e="${e}">${e}</button>`).join('')}</div>
           </div>
+          <div class="selbar" id="selbar" hidden><button class="selplay" id="selplay">Play 1 card</button><button class="passbtn" id="selcancel" aria-label="Cancel selection">✕</button></div>
           <button class="passbtn" id="pass" hidden>Pass ➜</button>
           <button class="callbtn" id="call">LAST CARD!</button>
         </div>
@@ -556,7 +588,9 @@ function buildGame() {
       <div class="hand" id="hand"></div>
     </div>
   </div>`;
-  S = { seq: undefined, seats: new Map(), hand: new Map(), handOrder: [], pile: [], N: 0, wasMyTurn: false, winTimer: null, react: {}, reactInit: false, needle: undefined, tiltEl: null };
+  S = { seq: undefined, seats: new Map(), hand: new Map(), handOrder: [], pile: [], N: 0, wasMyTurn: false, winTimer: null, react: {}, reactInit: false, needle: undefined, tiltEl: null, sel: null, stackShown: 0 };
+  $('#selplay').onclick = playSelection;
+  $('#selcancel').onclick = clearSel;
   const tray = $('#tray');
   $('#reactbtn').onclick = (e) => { e.stopPropagation(); tray.classList.toggle('open'); };
   tray.querySelectorAll('[data-e]').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); sendReaction(b.dataset.e); tray.classList.remove('open'); }));
@@ -593,8 +627,17 @@ function updateGame(g, ev) {
 
   updateSeats(g, ev);
   layoutTable();
-  const srcRect = updateHand(g, ev, myTurn);
-  updatePile(g, ev, srcRect);
+  const srcRects = updateHand(g, ev, myTurn);
+  updatePile(g, ev, srcRects);
+  $('#ruleschip').textContent = [g.rules.stack && '⚡ Stacking', g.rules.multi && '🃏 Doubles'].filter(Boolean).join(' · ') || 'Classic rules';
+  $('#decktip').textContent = g.stack > 0 && myTurn ? `Take +${g.stack}` : 'Draw';
+  $('#deck').classList.toggle('danger', g.stack > 0 && myTurn);
+  const badge = $('#stackbadge');
+  if (g.stack > 0) {
+    badge.hidden = false;
+    if (S.stackShown !== g.stack) { badge.textContent = `+${g.stack}`; badge.classList.remove('bump'); void badge.offsetWidth; badge.classList.add('bump'); }
+  } else badge.hidden = true;
+  S.stackShown = g.stack;
 
   // center
   const deck = $('#deck');
@@ -608,8 +651,9 @@ function updateGame(g, ev) {
   const st = $('#status');
   const cur = G.current(g);
   if (g.winner) st.innerHTML = `🎉 ${esc(nameOf(g.winner))} wins!`;
-  else if (myTurn) st.innerHTML = `<span class="yt">YOUR TURN</span><span class="sub">${g.pending === me ? 'Play the card you drew — or pass' : 'Play a glowing card, or tap the deck'}</span>`;
-  else st.innerHTML = `<span class="who">${avaHTML(cur)}${esc(nameOf(cur))}'s turn</span><span class="sub">${g.order.includes(me) ? turnsAway(g) : 'Spectating'}</span>`;
+  else if (myTurn && g.stack > 0) st.innerHTML = `<span class="yt hotyt">+${g.stack} INCOMING!</span><span class="sub">Stack a ${G.valueOf(G.top(g)) === 'D' ? '+2 or +4' : '+4'} — or tap the deck to take ${g.stack}</span>`;
+  else if (myTurn) st.innerHTML = `<span class="yt">YOUR TURN</span><span class="sub">${g.pending === me ? 'Play the card you drew — or pass' : S.sel ? 'Tap matching numbers to add them · last one lands on top' : 'Play a glowing card, or tap the deck'}</span>`;
+  else st.innerHTML = `<span class="who">${avaHTML(cur)}${esc(nameOf(cur))}'s turn</span><span class="sub">${g.stack > 0 ? `${esc(nameOf(cur))} must stack or take +${g.stack}` : g.order.includes(me) ? turnsAway(g) : 'Spectating'}</span>`;
 
   // me + actions
   const hand = g.hands[me] || [];
@@ -720,10 +764,10 @@ function updateHand(g, ev, myTurn) {
   const items = handItems(hand);
   const keys = new Set(items.map((x) => x.key));
   const playEv = ev.find((e) => e.t === 'play' && e.by === me);
-  let src = null;
+  const srcs = [];
   for (const [k, el] of S.hand) {
     if (keys.has(k)) continue;
-    if (playEv && !src && el.dataset.card === playEv.card) src = el.getBoundingClientRect();
+    if (playEv) srcs.push({ card: el.dataset.card, rect: el.getBoundingClientRect() });
     el.remove();
     S.hand.delete(k);
   }
@@ -739,11 +783,14 @@ function updateHand(g, ev, myTurn) {
       added.push(el);
     }
     el.dataset.i = it.i;
+    el.dataset.key = it.key;
   }
   S.handOrder = items.map((x) => x.key);
   handEl.classList.toggle('myturn', myTurn);
   const playable = (it) => myTurn && G.canPlay(g, it.c) && (g.pending !== me || it.i === hand.length - 1);
   for (const it of items) S.hand.get(it.key).classList.toggle('playable', playable(it));
+  if (S.sel && (!myTurn || g.pending === me || S.sel.some((k) => !S.hand.has(k)))) S.sel = null;
+  refreshSel();
   layoutHand();
 
   const isStart = ev.some((e) => e.t === 'start');
@@ -756,7 +803,7 @@ function updateHand(g, ev, myTurn) {
       setTimeout(() => Sound.draw(), delay);
     });
   }
-  return src;
+  return srcs;
 }
 
 function layoutHand() {
@@ -783,21 +830,69 @@ function layoutHand() {
 function onCardClick(el) {
   const g = room?.game;
   if (!g) return;
-  const i = +el.dataset.i;
-  const card = el.dataset.card;
+  const key = el.dataset.key;
+  if (S.sel) {
+    const firstCard = S.hand.get(S.sel[0])?.dataset.card;
+    if (key === S.sel[0]) return playSelection(); // tap the first card again to play
+    if (S.sel.includes(key)) { S.sel = S.sel.filter((k) => k !== key); refreshSel(); return; }
+    if (G.canCombine(g, firstCard, el.dataset.card)) { S.sel.push(key); refreshSel(); Sound.draw(); return; }
+    clearSel(); // tapped something else: start over with that card
+  }
   if (!el.classList.contains('playable')) {
     el.classList.remove('nope'); void el.offsetWidth; el.classList.add('nope');
-    if (G.current(g) === me) { Sound.error(); toast(g.pending === me ? 'You can only play the card you drew.' : "That card doesn't match."); }
+    if (G.current(g) === me) {
+      Sound.error();
+      toast(g.stack > 0 ? `Stack a +2/+4 — or tap the deck to take ${g.stack}.` : g.pending === me ? 'You can only play the card you drew.' : "That card doesn't match.");
+    }
     return;
   }
-  el.classList.add('picked');
-  const unpick = () => el.classList.remove('picked');
-  if (G.isWild(card)) pickColor().then((c) => (c ? actions.play(card, i, c).then(unpick) : unpick()));
-  else actions.play(card, i).then(unpick);
+  const mates = [...S.hand.entries()].some(([k, e]) => k !== key && G.canCombine(g, el.dataset.card, e.dataset.card));
+  if (mates && g.pending !== me) { S.sel = [key]; refreshSel(); updateStatusHint(); Sound.draw(); return; }
+  playNow([el]);
+}
+function playNow(els) {
+  const cards = els.map((e) => e.dataset.card);
+  const idxs = els.map((e) => +e.dataset.i);
+  els.forEach((e) => e.classList.add('picked'));
+  const unpick = () => els.forEach((e) => e.classList.remove('picked'));
+  if (G.isWild(cards[cards.length - 1])) pickColor().then((c) => (c ? actions.play(cards, idxs, c).then(unpick) : unpick()));
+  else actions.play(cards, idxs).then(unpick);
+}
+function playSelection() {
+  if (!S?.sel) return;
+  const els = S.sel.map((k) => S.hand.get(k)).filter(Boolean);
+  S.sel = null;
+  refreshSel();
+  playNow(els);
+}
+function clearSel() {
+  if (!S) return;
+  S.sel = null;
+  refreshSel();
+  updateStatusHint();
+}
+function updateStatusHint() {
+  const sub = $('#status .sub');
+  const g = room?.game;
+  if (sub && g && G.current(g) === me && !g.stack && g.pending !== me) sub.textContent = S.sel ? 'Tap matching numbers to add them · last one lands on top' : 'Play a glowing card, or tap the deck';
+}
+function refreshSel() {
+  const g = room?.game;
+  if (!S || !g) return;
+  const firstCard = S.sel ? S.hand.get(S.sel[0])?.dataset.card : null;
+  for (const [k, e] of S.hand) {
+    const idx = S.sel ? S.sel.indexOf(k) : -1;
+    e.classList.toggle('selected', idx >= 0);
+    if (idx >= 0) e.dataset.order = idx + 1; else delete e.dataset.order;
+    e.classList.toggle('addable', !!S.sel && idx < 0 && G.canCombine(g, firstCard, e.dataset.card));
+  }
+  $('#hand').classList.toggle('selecting', !!S.sel);
+  $('#selbar').hidden = !S.sel;
+  if (S.sel) $('#selplay').textContent = S.sel.length > 1 ? `Play ${S.sel.length} cards` : 'Play 1 card';
 }
 
 /* ---- discard pile ---- */
-function updatePile(g, ev, src) {
+function updatePile(g, ev, srcs = []) {
   const pileEl = $('#discard');
   const top = G.top(g);
   const playEv = ev.find((e) => e.t === 'play');
@@ -806,8 +901,12 @@ function updatePile(g, ev, src) {
   const last = S.pile[S.pile.length - 1];
   if (!last || isStart) addPileCard(top, g, isStart ? { from: deckRect(), flip: true, delay: 250 + 7 * 140 } : null);
   else if (playEv) {
-    const from = src || seatRect(playEv.by);
-    addPileCard(playEv.card, g, { from, flip: !src });
+    const cards = playEv.cards || [playEv.card];
+    cards.forEach((c, k) => {
+      const j = srcs.findIndex((x) => x.card === c);
+      const src = j >= 0 ? srcs.splice(j, 1)[0].rect : null;
+      addPileCard(c, g, { from: src || seatRect(playEv.by), flip: !src, delay: k * 150 });
+    });
   } else if (last.dataset.card !== top) addPileCard(top, g, null);
   // color highlight for wilds
   const t = S.pile[S.pile.length - 1];
@@ -870,10 +969,21 @@ function playEffects(g, ev) {
       const ring = $('#dirring');
       ring.classList.remove('flip'); void ring.getBBox?.(); ring.classList.add('flip');
       setTimeout(() => ring.classList.remove('flip'), 800);
+    } else if (e.t === 'stack') {
+      Sound.action();
+      if (e.n === 4) Sound.wild();
+      burst(e.total > e.n ? `STACK +${e.total}!` : `+${e.total}!`, COLOR_HEX[g.color]);
+      hitSeat(e.next, 'hit');
+      bubble(e.next, e.next === me ? '' : `+${e.total}?!`);
+      if (e.next === me || e.total >= 8) shake();
+      botReact(e.next, ['😱', '😡', '🥶']);
+    } else if (e.t === 'multi') {
+      Sound.wild();
+      setTimeout(() => burst({ 2: 'DOUBLE!', 3: 'TRIPLE!', 4: 'QUAD!' }[e.n] || `${e.n}× COMBO!`, COLOR_HEX[g.color]), 250);
     } else if (e.t === 'plus') {
       Sound.action();
       if (e.n === 4) Sound.wild();
-      burst(`+${e.n}!`, COLOR_HEX[g.color]);
+      burst(e.took ? `${e.victim === me ? 'YOU TAKE' : 'TAKES'} +${e.n}` : `+${e.n}!`, COLOR_HEX[g.color]);
       hitSeat(e.victim, 'hit');
       if (e.n === 4 || e.victim === me) shake();
       botReact(e.victim, ['😡', '😱', '💀', '🥶']);

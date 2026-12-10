@@ -17,7 +17,7 @@ A room-code card game with UNO-style rules. Plain HTML/JS + Firebase Realtime Da
 2. **Rules** — Realtime Database → Rules. If the project already has bingo rules, *add* the `"uno-rooms"` block next to them instead of replacing everything.
 3. **Deploy** — in Vercel: *Add New → Project → Import* `uno-multiplayer` (Framework preset: *Other*, no build command, output directory left blank). Every push to `main` redeploys.
 4. **Run locally** — `npm run dev`, then open http://localhost:5173 (opening `index.html` directly won't work because of ES modules).
-5. **Rules check** — `npm test` simulates 4,200 bot games (2–15 players) and checks no cards are lost or duplicated.
+5. **Rules check** — `npm test` simulates 4,200 bot games (2–15 players, with and without house rules), checks no cards are lost or duplicated, and checks each stacking/doubles rule. `python3 tests/ui3.py` plays rounds in a real browser (needs Playwright).
 
 Practice mode (you + 1–14 bots) works even before Firebase is set up.
 
@@ -38,10 +38,15 @@ Practice mode (you + 1–14 bots) works even before Firebase is set up.
 - With 2 cards left press **📣 Last card!** If someone hits 1 card without calling, everyone else sees a **Catch!** button — catching them gives them +2. The window closes when the next card is played.
 - First to empty their hand wins the round; wins are tallied in the room. Host can **Play again** or go **Back to lobby** so new people can join.
 
+## House rules (host toggles them in the lobby; both on by default)
+- **Stack +2 / +4** — a +2 or +4 doesn't hit straight away: the next player can stack a +2 on a +2, or a +4 on a +2 or +4, passing the growing total on. Whoever can't (or won't) stack taps the deck to take the whole pile and loses their turn. A +2 can't go on a +4. A red **+N** badge by the pile shows the running total.
+- **Play doubles** — play every card with the same number in one go (e.g. red 7 + blue 7 + green 7). The first must match the pile; the **last one you pick lands on top** and sets the color. Tap a card that has partners → partners glow → tap them → **Play N cards** (tap the first card again as a shortcut).
+- Turn both off for classic rules (+2/+4 hit immediately, one card per turn). Practice mode has the same toggles on the home screen.
+
 ## Details
 - 1 deck (108 cards) for up to 6 players, **2 decks for 7–15** (15 × 7 = 105 cards dealt). Discard pile is reshuffled when the draw pile runs out.
 - Every move is a Firebase transaction, so two people tapping at once can't break the game.
 - Each browser tab is its own player; refreshing keeps your seat.
 - If someone disconnects, their seat dims and the host can remove them (their cards go back into the deck). If the host leaves, host passes to the next player.
-- Not included (easy to add later): stacking +2/+4, turn timer, enforcing the "Wild +4 only if you have no matching color" rule, scoring by card points.
+- Not included (easy to add later): turn timer, enforcing the "Wild +4 only if you have no matching color" rule, scoring by card points.
 - Hands are stored in the database, so a tech-savvy friend could peek via dev tools — fine for casual play.

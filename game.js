@@ -12,6 +12,8 @@ export const HAND_SIZE = 7;
 export const colorOf = (c) => (c === 'W' || c === 'W4' ? null : c[0]);
 export const valueOf = (c) => (c === 'W' || c === 'W4' ? c : c.slice(1));
 export const isWild = (c) => c === 'W' || c === 'W4';
+export const isNumber = (c) => /^[rygb]\d$/.test(c);
+export const DEFAULT_RULES = { stack: true, multi: true };
 
 export function makeDeck(copies = 1) {
   const deck = [];
@@ -45,6 +47,8 @@ export function normalize(g) {
   g.called = g.called || {};
   g.unsafe = g.unsafe || {};
   g.log = g.log || [];
+  g.stack = g.stack || 0;
+  g.rules = g.rules || { stack: false, multi: false };
   return g;
 }
 
@@ -52,7 +56,8 @@ export function decksFor(n) {
   return n <= 6 ? 1 : 2; // 15 players × 7 cards = 105, so big games need two decks
 }
 
-export function newGame(playerIds, names = {}) {
+// rules: { stack: +2/+4 stacking, multi: play same-number cards together }
+export function newGame(playerIds, names = {}, rules = DEFAULT_RULES) {
   const n = playerIds.length;
   if (n < 2) throw new Error('Need at least 2 players');
   if (n > MAX_PLAYERS) throw new Error(`Max ${MAX_PLAYERS} players`);
@@ -76,6 +81,8 @@ export function newGame(playerIds, names = {}) {
     turn: Math.floor(Math.random() * n),
     dir: 1,
     pending: null, // id of player who just drew a playable card
+    stack: 0, // cards the current player must take unless they stack another +2/+4
+    rules: { stack: rules.stack !== false, multi: rules.multi !== false },
     called: {}, // id -> true once they've called "last card"
     unsafe: {}, // id -> true if they're on 1 card without calling (catchable)
     winner: null,
@@ -101,8 +108,13 @@ export function addLog(g, text) {
 }
 
 export function canPlay(g, card) {
-  if (isWild(card)) return true;
   const t = top(g);
+  if (g.stack > 0) {
+    // Facing a stack: +4 always stacks, +2 only on a +2.
+    if (card === 'W4') return true;
+    return valueOf(card) === 'D' && valueOf(t) === 'D';
+  }
+  if (isWild(card)) return true;
   return colorOf(card) === g.color || valueOf(card) === valueOf(t);
 }
 
@@ -132,18 +144,38 @@ function drawCards(g, id, k) {
 }
 
 export function playCard(g, id, index, chosenColor) {
+  return playCards(g, id, [index], chosenColor);
+}
+
+// Can `card` join a multi-card play that starts with `first`?
+export function canCombine(g, first, card) {
+  return !!(g.rules && g.rules.multi) && isNumber(first) && isNumber(card) && valueOf(first) === valueOf(card);
+}
+
+// Play one card, or several cards with the same number (the first must match;
+// the last one ends up on top and sets the color).
+export function playCards(g, id, indices, chosenColor) {
   normalize(g);
   if (g.winner) return 'Game is over.';
   if (current(g) !== id) return "It's not your turn.";
   const hand = g.hands[id];
-  const card = hand[index];
-  if (card === undefined) return 'No such card.';
-  if (g.pending === id && index !== hand.length - 1) return 'You can only play the card you just drew.';
-  if (!canPlay(g, card)) return "That card doesn't match.";
+  if (!Array.isArray(indices) || indices.length === 0) return 'Pick a card.';
+  if (new Set(indices).size !== indices.length) return 'Same card picked twice.';
+  const cards = indices.map((i) => hand[i]);
+  if (cards.some((c) => c === undefined)) return 'No such card.';
+  const first = cards[0];
+  if (cards.length > 1) {
+    if (!g.rules.multi) return 'Playing several cards at once is turned off.';
+    if (g.pending === id) return 'You can only play the card you just drew.';
+    if (!cards.every((c) => canCombine(g, first, c))) return 'Only cards with the same number can be played together.';
+  }
+  if (g.pending === id && indices[0] !== hand.length - 1) return 'You can only play the card you just drew.';
+  if (!canPlay(g, first)) return g.stack > 0 ? `Stack a +2/+4 or take ${g.stack} cards.` : "That card doesn't match.";
+  const card = cards[cards.length - 1];
   if (isWild(card) && !COLORS.includes(chosenColor)) return 'Pick a color.';
 
-  hand.splice(index, 1);
-  g.discard.push(card);
+  [...indices].sort((a, b) => b - a).forEach((i) => hand.splice(i, 1));
+  g.discard.push(...cards);
   g.color = isWild(card) ? chosenColor : colorOf(card);
   g.pending = null;
   g.moves++;
@@ -153,7 +185,11 @@ export function playCard(g, id, index, chosenColor) {
   if (hand.length === 1 && !g.called[id]) g.unsafe[id] = true;
 
   const who = nameOf(g, id);
-  const ev = [{ t: 'play', by: id, card, color: g.color }];
+  const ev = [{ t: 'play', by: id, card, cards, color: g.color }];
+  if (cards.length > 1) {
+    ev.push({ t: 'multi', n: cards.length, value: valueOf(card) });
+    addLog(g, `${who} played ${cards.length} × ${valueOf(card)}s!`);
+  }
   if (hand.length === 0) {
     g.winner = id;
     addLog(g, `${who} played their last card and wins! 🎉`);
@@ -176,11 +212,20 @@ export function playCard(g, id, index, chosenColor) {
     addLog(g, `${who} reversed direction.`);
   } else if (v === 'D' || v === 'W4') {
     const k = v === 'D' ? 2 : 4;
-    const victim = g.order[step(g, 1)];
-    drawCards(g, victim, k);
-    g.turn = step(g, 2);
-    ev.push({ t: 'plus', n: k, victim }, { t: 'draw', to: victim, n: k });
-    addLog(g, `${who} played +${k}${colorTxt}. ${nameOf(g, victim)} draws ${k} and is skipped.`);
+    if (g.rules.stack) {
+      // Pass the growing stack on; the next player adds to it or takes it all.
+      g.stack += k;
+      g.turn = step(g, 1);
+      const next = g.order[g.turn];
+      ev.push({ t: 'stack', n: k, total: g.stack, next });
+      addLog(g, `${who} played +${k}${colorTxt}. ${nameOf(g, next)} must stack or take ${g.stack}.`);
+    } else {
+      const victim = g.order[step(g, 1)];
+      drawCards(g, victim, k);
+      g.turn = step(g, 2);
+      ev.push({ t: 'plus', n: k, victim }, { t: 'draw', to: victim, n: k });
+      addLog(g, `${who} played +${k}${colorTxt}. ${nameOf(g, victim)} draws ${k} and is skipped.`);
+    }
   } else {
     g.turn = step(g, 1);
     if (v === 'W') { addLog(g, `${who} played Wild${colorTxt}.`); ev.push({ t: 'wild' }); }
@@ -194,6 +239,17 @@ export function drawOne(g, id) {
   if (g.winner) return 'Game is over.';
   if (current(g) !== id) return "It's not your turn.";
   if (g.pending === id) return 'Play the card you drew or pass.';
+  if (g.stack > 0) {
+    // Couldn't (or didn't) stack: take the whole pile and lose the turn.
+    const k = g.stack;
+    g.stack = 0;
+    const got = drawCards(g, id, k);
+    g.moves++;
+    g.turn = step(g, 1);
+    fx(g, { t: 'plus', n: k, victim: id, took: true }, { t: 'draw', to: id, n: got.length });
+    addLog(g, `${nameOf(g, id)} took +${k}.`);
+    return null;
+  }
   const got = drawCards(g, id, 1);
   g.moves++;
   fx(g, { t: 'draw', to: id, n: got.length });
@@ -273,7 +329,15 @@ export function botMove(g, id) {
     // Prefer colored cards, action cards first; keep wilds for later.
     idxs.sort((a, b) => score(hand[b]) - score(hand[a]));
     const i = idxs[0];
-    return { type: 'play', index: i, color: isWild(hand[i]) ? favoriteColor(hand, i) : null, callFirst: hand.length === 2 && Math.random() < 0.85 };
+    const indices = [i];
+    if (g.rules && g.rules.multi && g.pending !== id) {
+      hand.forEach((c, j) => { if (j !== i && canCombine(g, hand[i], c)) indices.push(j); });
+    }
+    return {
+      type: 'play', index: i, indices,
+      color: isWild(hand[i]) ? favoriteColor(hand, i) : null,
+      callFirst: hand.length === 2 && indices.length === 1 && Math.random() < 0.85,
+    };
   }
   return g.pending === id ? { type: 'pass' } : { type: 'draw' };
 }
