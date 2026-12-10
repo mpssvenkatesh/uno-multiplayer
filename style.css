@@ -658,6 +658,42 @@ body.chat-open .chatpanel { transform: none; opacity: 1; pointer-events: auto; }
   body.in-game .chip.hide-sm { display: none; }
 }
 @media (min-width: 1000px) { .game { transition: margin-right 0.4s var(--ease); } body.chat-open .game { margin-right: 352px; } body.chat-open .chatfab { opacity: 0; pointer-events: none; } }
+
+/* ================= Voice chat ================= */
+.voicebar { position: fixed; z-index: 55; right: 84px; bottom: 20px; display: flex; gap: 8px; }
+.voicebar[hidden] { display: none; }
+.vbtn {
+  position: relative; width: 54px; height: 54px; border-radius: 50%; font-size: 22px; display: grid; place-items: center;
+  background: linear-gradient(180deg, #3ad07f, #17a35a); box-shadow: 0 5px 0 #0e6b3a, 0 10px 24px rgba(31, 194, 107, 0.4);
+  transition: transform 0.2s var(--spring), filter 0.2s;
+}
+.vbtn[hidden] { display: none; }
+.vbtn:active { transform: scale(0.9); }
+.vbtn.off { background: linear-gradient(180deg, #8b86a8, #5d5880); box-shadow: 0 5px 0 #3b3758; }
+.vbtn.hang { background: linear-gradient(180deg, #ff6b7a, #e11d38); box-shadow: 0 5px 0 #8c0f22; }
+.vbtn.hang { font-size: 20px; }
+.vbtn.join { background: linear-gradient(180deg, #3ad07f, #17a35a); }
+.vcount { position: absolute; top: -5px; right: -5px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: #fff; color: #0e6b3a; font-size: 11px; line-height: 20px; font-weight: 900; box-shadow: 0 0 0 2px #140e33; }
+.vcount[hidden] { display: none; }
+body.in-game .voicebar { top: 14px; bottom: auto; right: 156px; gap: 6px; }
+body.in-game .vbtn { width: 38px; height: 38px; font-size: 16px; box-shadow: 0 3px 0 rgba(0, 0, 0, 0.35); }
+@media (min-width: 1000px) { body.chat-open.in-game .voicebar { right: 462px; } }
+
+.avwrap { position: relative; display: inline-flex; flex: 0 0 auto; }
+.vicon { position: absolute; z-index: 3; display: none; place-items: center; width: 20px; height: 20px; border-radius: 50%; font-size: 11px; background: #1fc26b; box-shadow: 0 0 0 2px #140e33; }
+.avwrap .vicon { left: -4px; bottom: -4px; }
+.seat .vicon { left: -6px; bottom: -4px; }
+.invoice .vicon { display: grid; }
+.invoice .vicon::before { content: '🎙️'; }
+.invoice.vmuted .vicon { background: #5d5880; }
+.invoice.vmuted .vicon::before { content: '🔇'; }
+.speaking .ava { box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.2), 0 0 0 3px #fff, 0 0 0 6px #1fc26b, 0 0 24px 8px rgba(31, 194, 107, 0.75) !important; animation: talk 0.5s ease-in-out infinite alternate; }
+.speaking .vicon { animation: beat 0.5s ease-in-out infinite; }
+@keyframes talk { to { box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.2), 0 0 0 3px #fff, 0 0 0 8px #1fc26b, 0 0 34px 12px rgba(31, 194, 107, 0.6); } }
+@media (max-width: 640px) {
+  body.in-game .voicebar { right: 152px; }
+  .voicebar { right: 80px; }
+}
 /* Responsive */
 @media (max-width: 640px) {
   :root { --cw: 62px; --pw: 70px; }

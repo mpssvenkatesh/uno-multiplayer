@@ -8,8 +8,9 @@ A room-code card game with UNO-style rules. Plain HTML/JS + Firebase Realtime Da
 | `index.html`, `style.css` | Page and styling (works on phones) |
 | `app.js` | Rooms, lobby, table UI, Firebase sync, practice-vs-bots mode |
 | `game.js` | All the rules (no Firebase/DOM) |
+| `voice.js` | Voice chat (WebRTC mesh + Firebase signaling) |
 | `firebase-config.js` | **Paste your Firebase config here** |
-| `database.rules.json` | Realtime Database rules for the `uno-rooms` path |
+| `database.rules.json` | Realtime Database rules (`uno-rooms`, `uno-voice`, plus bingo's `rooms`) |
 
 ## Setup
 1. **Firebase** — reuse your bingo project or make a new one. Make sure *Realtime Database* is enabled.
@@ -17,7 +18,7 @@ A room-code card game with UNO-style rules. Plain HTML/JS + Firebase Realtime Da
 2. **Rules** — Realtime Database → Rules. If the project already has bingo rules, *add* the `"uno-rooms"` block next to them instead of replacing everything.
 3. **Deploy** — in Vercel: *Add New → Project → Import* `uno-multiplayer` (Framework preset: *Other*, no build command, output directory left blank). Every push to `main` redeploys.
 4. **Run locally** — `npm run dev`, then open http://localhost:5173 (opening `index.html` directly won't work because of ES modules).
-5. **Rules check** — `npm test` simulates 4,200 bot games (2–15 players, with and without house rules), checks no cards are lost or duplicated, and checks each stacking/doubles rule. `python3 tests/ui3.py` plays rounds in a real browser (needs Playwright).
+5. **Rules check** — `npm test` simulates 4,200 bot games (2–15 players, with and without house rules), checks no cards are lost or duplicated, and checks each stacking/doubles rule. `python3 tests/ui3.py` plays rounds in a real browser and `python3 tests/voice_test.py` connects 3 tabs with real WebRTC audio (both need Playwright).
 
 Practice mode (you + 1–14 bots) works even before Firebase is set up.
 
@@ -29,6 +30,9 @@ Practice mode (you + 1–14 bots) works even before Firebase is set up.
 - On desktop, playable cards tilt in 3D and catch the light as you hover them.
 - **Emoji reactions** (😂 🔥 😡 😱 👏 💀) float up from a player's seat for everyone in the room; bots react too in practice mode.
 - **Room chat** — 💬 button in the lobby and during games. Messages also pop up as speech bubbles over the sender's seat, with an unread badge when the panel is closed and quick-chat buttons (gg 🤝, rematch?, …). Rooms keep the last ~50 messages; chat is deleted with the room. Bots answer back in practice mode.
+- **Voice chat** — tap the green 🎙️ in an online room (lobby or game) to talk. Your browser asks for the microphone once. Then you get 🎙️/🔇 mute and 📞 hang-up; the number on the mic shows who's in voice, and avatars glow green while someone is talking. Audio goes straight between players (WebRTC), only Firebase is used to connect them — no extra service or cost.
+  - Works best with **up to ~8 talkers** (everyone connects to everyone; 15 is possible on good Wi-Fi). Headphones avoid echo.
+  - A few strict networks (some mobile carriers, school/office Wi-Fi) block direct connections. Fixing that needs a TURN relay server (e.g. a free Cloudflare/Metered account) — not set up yet.
 - Built-in sound effects with no audio files (mute button in the top bar). Works on phones and respects "reduce motion".
 - Fonts: Lilita One + Nunito from Google Fonts. If they can't load, the game falls back to system fonts.
 

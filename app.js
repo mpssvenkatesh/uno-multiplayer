@@ -1,5 +1,6 @@
 import * as G from './game.js';
 import { firebaseConfig } from './firebase-config.js';
+import { createVoice, firebaseVoiceTransport } from './voice.js';
 
 const ROOT = 'uno-rooms';
 const $ = (s, el = document) => el.querySelector(s);
@@ -63,7 +64,7 @@ const Sound = (() => {
     chat() { tone(1046, 0.07, 'sine', 0.07); tone(1568, 0.12, 'sine', 0.06, 0.06); },
   };
 })();
-document.addEventListener('pointerdown', () => Sound.unlock(), { once: false, passive: true });
+document.addEventListener('pointerdown', () => { Sound.unlock(); voice?.resume(); }, { once: false, passive: true });
 
 /* ================= Helpers ================= */
 function toast(msg) {
@@ -187,6 +188,7 @@ async function joinRoom(code) {
 async function enterRoom(code, b) {
   backend = b || (await connectOnline(code));
   history.replaceState(null, '', `?room=${code}`);
+  startVoice(code);
   backend.listen();
 }
 
@@ -311,6 +313,7 @@ const actions = {
 };
 
 function goHome(msg) {
+  stopVoice();
   backend?.stop?.();
   backend = null;
   room = null;
@@ -442,10 +445,11 @@ let S = null; // game screen state
 const seenInLobby = new Set();
 
 function render() {
-  if (!room) { renderHome(); return syncChat(); }
+  if (!room) { renderHome(); syncChat(); return applyVoiceUI(); }
   if (room.status === 'lobby' || !room.game) renderLobby();
   else renderGame();
   syncChat();
+  applyVoiceUI();
 }
 
 function setScreen(name) {
@@ -511,7 +515,7 @@ function renderLobby() {
   const chips = ps.map((p) => {
     const isNew = !seenInLobby.has(p.id);
     seenInLobby.add(p.id);
-    return `<div class="pchip ${isNew ? 'pop' : ''}">${avaHTML(p.id)}<span class="nm">${esc(p.name)}${p.id === room.host ? ' 👑' : ''}${p.id === me ? ' <small style="color:var(--muted)">(you)</small>' : ''}</span>${p.wins ? `<small>🏆${p.wins}</small>` : ''}${isHost && p.id !== me ? `<button class="x" data-kick="${p.id}" title="Remove">✕</button>` : ''}</div>`;
+    return `<div class="pchip ${isNew ? 'pop' : ''}" data-vid="${p.id}"><span class="avwrap">${avaHTML(p.id)}<span class="vicon"></span></span><span class="nm">${esc(p.name)}${p.id === room.host ? ' 👑' : ''}${p.id === me ? ' <small style="color:var(--muted)">(you)</small>' : ''}</span>${p.wins ? `<small>🏆${p.wins}</small>` : ''}${isHost && p.id !== me ? `<button class="x" data-kick="${p.id}" title="Remove">✕</button>` : ''}</div>`;
   }).join('');
   const empties = Math.max(0, Math.min(3, G.MAX_PLAYERS - ps.length));
   app.innerHTML = `
@@ -662,7 +666,8 @@ function updateGame(g, ev) {
   const hand = g.hands[me] || [];
   const meEl = $('#me');
   meEl.className = 'me' + (myTurn ? ' turn' : '');
-  meEl.innerHTML = g.order.includes(me) ? `${avaHTML(me)}<div><div class="nm">${esc(myName)}</div><div class="c">${hand.length} card${hand.length === 1 ? '' : 's'}${room.players[me]?.wins ? ` · 🏆${room.players[me].wins}` : ''}</div></div>` : '<div class="c">Spectating</div>';
+  meEl.dataset.vid = me;
+  meEl.innerHTML = g.order.includes(me) ? `<span class="avwrap">${avaHTML(me)}<span class="vicon"></span></span><div><div class="nm">${esc(myName)}</div><div class="c">${hand.length} card${hand.length === 1 ? '' : 's'}${room.players[me]?.wins ? ` · 🏆${room.players[me].wins}` : ''}</div></div>` : '<div class="c">Spectating</div>';
   const call = $('#call');
   const canCall = hand.length > 0 && hand.length <= 2 && !g.called[me] && !g.winner && g.order.includes(me);
   call.disabled = !canCall;
@@ -702,7 +707,8 @@ function updateSeats(g) {
     if (!el) {
       el = document.createElement('div');
       el.className = 'seat pop';
-      el.innerHTML = `<div class="av"><span class="ava-wrap"></span><span class="cntb"></span></div><div class="nm"></div><div class="fan"></div><span class="bubble"></span><span class="skipmark">${SKIP_ICON}</span><button class="catchbtn">CATCH!</button><button class="kick" title="Remove offline player">✕</button>`;
+      el.dataset.vid = id;
+      el.innerHTML = `<div class="av"><span class="ava-wrap"></span><span class="cntb"></span><span class="vicon"></span></div><div class="nm"></div><div class="fan"></div><span class="bubble"></span><span class="skipmark">${SKIP_ICON}</span><button class="catchbtn">CATCH!</button><button class="kick" title="Remove offline player">✕</button>`;
       el.querySelector('.catchbtn').onclick = () => actions.catch(id);
       el.querySelector('.kick').onclick = () => actions.kick(id);
       $('#seats').append(el);
@@ -1027,6 +1033,59 @@ function bubble(id, text, ms = 1800, chat = false) {
   clearTimeout(el._t);
   el._t = setTimeout(() => el.classList.remove('show'), ms);
 }
+
+/* ---- voice chat ---- */
+let voice = null;
+let vstate = null;
+function startVoice(code) {
+  stopVoice();
+  if (!fb) return;
+  voice = createVoice({
+    me,
+    transport: firebaseVoiceTransport(fb, code),
+    onChange: (s) => { const was = vstate; vstate = s; applyVoiceUI(); voiceSounds(was, s); },
+    onError: (msg) => toast(msg),
+  });
+  voice.watch();
+}
+function stopVoice() {
+  if (voice) { voice.destroy(); voice = null; }
+  vstate = null;
+  applyVoiceUI();
+}
+function voiceSounds(was, s) {
+  if (!was || !s.joined) return;
+  const before = Object.keys(was.members || {}).length, after = Object.keys(s.members || {}).length;
+  if (after > before) Sound.chat();
+}
+function applyVoiceUI() {
+  const bar = $('#voicebar');
+  const can = !!(voice && room && backend?.kind === 'online');
+  bar.hidden = !can;
+  const s = vstate || { joined: false, muted: false, members: {}, speaking: new Set() };
+  const count = Object.keys(s.members || {}).length;
+  $('#vjoin').hidden = s.joined;
+  $('#vmute').hidden = !s.joined;
+  $('#vleave').hidden = !s.joined;
+  $('#vmute').textContent = s.muted ? '🔇' : '🎙️';
+  $('#vmute').classList.toggle('off', !!s.muted);
+  $('#vmute').setAttribute('aria-label', s.muted ? 'Unmute microphone' : 'Mute microphone');
+  const vc = $('#vcount');
+  vc.hidden = !count;
+  vc.textContent = count;
+  $('#vjoin').title = count ? `${count} in voice — tap to join` : 'Join voice chat';
+  document.querySelectorAll('[data-vid]').forEach((el) => {
+    const id = el.dataset.vid, m = s.members?.[id];
+    el.classList.toggle('invoice', !!m);
+    el.classList.toggle('vmuted', !!m?.muted);
+    el.classList.toggle('speaking', !!m && s.speaking?.has(id));
+  });
+}
+(function initVoiceButtons() {
+  $('#vjoin').onclick = async () => { if (voice && (await voice.join())) toast('🎙️ You joined voice chat'); };
+  $('#vmute').onclick = () => voice?.setMuted(!vstate?.muted);
+  $('#vleave').onclick = () => { voice?.leave(); toast('Left voice chat'); };
+})();
 
 /* ---- chat ---- */
 const QUICK = ['gg 🤝', 'nice one!', 'noooo 😭', 'hurry up 😴', 'sorry 😅', 'rematch?', 'watch this 😏', 'lol'];
