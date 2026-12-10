@@ -60,6 +60,19 @@ try:
         guest.click('#chatbtn'); guest.fill('#chatin', 'hello host'); guest.press('#chatin', 'Enter')
         ok(wait(lambda: host.is_visible('#unread')), 'host gets unread chat badge')
 
+        # walkie-talkie in the lobby (works without joining live voice)
+        def hold(pg, sel, secs):
+            box = pg.query_selector(sel).bounding_box()
+            pg.mouse.move(box['x'] + box['width'] / 2, box['y'] + box['height'] / 2)
+            pg.mouse.down(); time.sleep(secs); pg.mouse.up()
+        ok(host.is_visible('#pttfab') and guest.is_visible('#pttfab'), 'hold-to-talk button in lobby')
+        hold(host, '#pttfab', 1.5)
+        ok(wait(lambda: '🎤 Host' in (guest.text_content('#toast') or ''), 8), 'guest receives host walkie-talkie clip in lobby')
+        hold(guest, '#pttfab', 0.15)
+        ok(wait(lambda: 'Hold the' in (guest.text_content('#toast') or ''), 3), 'too-short press explains how to use it')
+        n_clips = host.evaluate(f"() => Object.keys((JSON.parse(localStorage.getItem('fbmock-db'))['uno-voice']['{code}'] || {{}}).clips || {{}}).length")
+        ok(n_clips == 1, f'one clip stored ({n_clips})')
+
         # voice in lobby
         host.eval_on_selector('#vjoin', JS)
         ok(wait(lambda: host.is_visible('#vmute')), 'host joined voice')
@@ -77,6 +90,14 @@ try:
         ok(wait(lambda: guest.query_selector('.seat') is not None and host.query_selector('.seat') is not None), 'game started on both screens')
         ok(wait(lambda: guest.query_selector('.seat.invoice') is not None), 'voice badge on seat in game')
         ok(wait(lambda: guest.query_selector('.seat.speaking') is not None or host.query_selector('.seat.speaking') is not None, 15), 'talking glow at the table')
+        # walkie-talkie at the table: guest talks, host sees guest's seat light up
+        guest_id = guest.evaluate("() => sessionStorage.getItem('lc-id')")
+        host.eval_on_selector('#vleave', JS); time.sleep(1)  # host leaves live voice so only the clip can light the seat
+        ok(guest.is_visible('#pttgame'), 'hold-to-talk button at the table')
+        hold(guest, '#pttgame', 1.4)
+        ok(wait(lambda: host.query_selector(f'.seat[data-vid="{guest_id}"].speaking') is not None, 8), "guest's seat glows on host screen while the clip plays")
+        host.screenshot(path=os.path.join(ROOT, 'tests', 'v8-clip-playing.png'))
+        host.eval_on_selector('#vjoin', JS); time.sleep(2)
         host.screenshot(path=os.path.join(ROOT, 'tests', 'v6-online-voice.png'))
 
         # mute (after the double-tap guard window)
