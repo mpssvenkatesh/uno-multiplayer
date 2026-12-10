@@ -60,6 +60,7 @@ const Sound = (() => {
     wild() { [523, 659, 784, 988].forEach((f, i) => tone(f, 0.16, 'triangle', 0.08, i * 0.05)); },
     win() { [523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, 0.4, 'triangle', 0.12, i * 0.11)); },
     error() { tone(140, 0.16, 'square', 0.05); },
+    chat() { tone(1046, 0.07, 'sine', 0.07); tone(1568, 0.12, 'sine', 0.06, 0.06); },
   };
 })();
 document.addEventListener('pointerdown', () => Sound.unlock(), { once: false, passive: true });
@@ -78,6 +79,7 @@ function normalizeRoom(r) {
   r.players = r.players || {};
   r.presence = r.presence || {};
   r.reactions = r.reactions || {};
+  r.chat = r.chat || {};
   if (r.game) G.normalize(r.game);
   return r;
 }
@@ -440,9 +442,10 @@ let S = null; // game screen state
 const seenInLobby = new Set();
 
 function render() {
-  if (!room) return renderHome();
-  if (room.status === 'lobby' || !room.game) return renderLobby();
-  renderGame();
+  if (!room) { renderHome(); return syncChat(); }
+  if (room.status === 'lobby' || !room.game) renderLobby();
+  else renderGame();
+  syncChat();
 }
 
 function setScreen(name) {
@@ -1015,14 +1018,118 @@ function hitSeat(id, cls) {
   el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls);
   setTimeout(() => el.classList.remove(cls), 1300);
 }
-function bubble(id, text) {
-  const el = S.seats.get(id)?.querySelector('.bubble');
-  if (!el) return;
+function bubble(id, text, ms = 1800, chat = false) {
+  const el = S?.seats.get(id)?.querySelector('.bubble');
+  if (!el || !text) return;
   el.textContent = text;
+  el.classList.toggle('chatty', chat);
   el.classList.add('show');
   clearTimeout(el._t);
-  el._t = setTimeout(() => el.classList.remove('show'), 1800);
+  el._t = setTimeout(() => el.classList.remove('show'), ms);
 }
+
+/* ---- chat ---- */
+const QUICK = ['gg 🤝', 'nice one!', 'noooo 😭', 'hurry up 😴', 'sorry 😅', 'rematch?', 'watch this 😏', 'lol'];
+const BOT_LINES = ['haha', 'gg', '😂', 'you wish', 'watch this', 'nooo', 'lol', 'bring it on 😤', 'not today!', 'ok ok 😅'];
+const Chat = { open: false, seen: new Set(), code: null, unread: 0, last: 0 };
+const chatMsgs = () => Object.entries(room?.chat || {}).map(([k, m]) => ({ k, ...m })).filter((m) => m && m.text).sort((a, b) => a.t - b.t || (a.k < b.k ? -1 : 1));
+
+function syncChat() {
+  const inRoom = !!(room && backend);
+  $('#chatbtn').hidden = !inRoom;
+  document.body.classList.toggle('chat-open', inRoom && Chat.open);
+  if (!inRoom) { Chat.code = null; Chat.open = false; return; }
+  const msgs = chatMsgs();
+  if (Chat.code !== backend.code) {
+    // Entering a room: existing history counts as read.
+    Chat.code = backend.code;
+    Chat.seen = new Set(msgs.map((m) => m.k));
+    Chat.unread = 0;
+    renderChatList(msgs);
+  } else {
+    const fresh = msgs.filter((m) => !Chat.seen.has(m.k));
+    if (fresh.length) {
+      fresh.forEach((m) => Chat.seen.add(m.k));
+      renderChatList(msgs);
+      const others = fresh.filter((m) => m.by !== me);
+      if (others.length) {
+        if (!Chat.open) Chat.unread += others.length;
+        Sound.chat();
+        others.forEach((m) => bubble(m.by, m.text.length > 38 ? m.text.slice(0, 36) + '…' : m.text, 3600, true));
+      }
+    }
+  }
+  const u = $('#unread');
+  u.hidden = !Chat.unread;
+  u.textContent = Chat.unread > 9 ? '9+' : Chat.unread;
+}
+
+function renderChatList(msgs) {
+  const list = $('#chatlist');
+  const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 60;
+  list.innerHTML = msgs.length
+    ? msgs.slice(-60).map((m) => {
+      const mine = m.by === me;
+      const color = room.players[m.by] ? avColor(m.by) : '#777';
+      return `<div class="msg ${mine ? 'mine' : ''}">${mine ? '' : `<span class="ava" style="--ac:${color};background:${color}">${esc((m.name || '?')[0].toUpperCase())}</span>`}<div class="mb">${mine ? '' : `<b style="color:${color}">${esc(m.name)}</b>`}<span>${esc(m.text)}</span></div></div>`;
+    }).join('')
+    : '<p class="chatempty">No messages yet. Say hi 👋</p>';
+  if (atBottom || msgs[msgs.length - 1]?.by === me) list.scrollTop = list.scrollHeight;
+}
+
+async function sendChat(text) {
+  text = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+  if (!text || !room || !backend) return;
+  if (Date.now() - Chat.last < 600) return toast('Slow down a little 🙂');
+  Chat.last = Date.now();
+  const msg = { by: me, name: myName, text, t: Date.now() };
+  if (backend.kind === 'online') {
+    try {
+      const chatRef = fb.ref(fb.db, `${ROOT}/${backend.code}/chat`);
+      await fb.push(chatRef, msg);
+      // Keep only the latest ~50 messages in the room.
+      const keys = Object.keys(room.chat || {}).sort((a, b) => (room.chat[a].t || 0) - (room.chat[b].t || 0));
+      if (keys.length > 60) {
+        const upd = {};
+        keys.slice(0, keys.length - 50).forEach((k) => (upd[k] = null));
+        fb.update(chatRef, upd).catch(() => {});
+      }
+    } catch { toast('Message not sent — check your connection.'); }
+  } else {
+    room.chat['m' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5)] = msg;
+    syncChat();
+    botChatReply();
+  }
+}
+
+function botChatReply() {
+  if (backend?.kind !== 'local' || Math.random() > 0.55) return;
+  const bots = Object.keys(room.players).filter((id) => room.players[id].bot);
+  if (!bots.length) return;
+  const id = bots[Math.floor(Math.random() * bots.length)];
+  setTimeout(() => {
+    if (!room?.players[id]) return;
+    room.chat['m' + Date.now().toString(36) + id] = { by: id, name: room.players[id].name, text: BOT_LINES[Math.floor(Math.random() * BOT_LINES.length)], t: Date.now() };
+    syncChat();
+  }, rand(1100, 2600));
+}
+
+function setChatOpen(open) {
+  Chat.open = open;
+  if (open) { Chat.unread = 0; renderChatList(chatMsgs()); }
+  syncChat();
+  [60, 450].forEach((ms) => setTimeout(() => dispatchEvent(new Event('resize')), ms)); // re-fit the table
+  if (open && matchMedia('(hover: hover)').matches) setTimeout(() => $('#chatin').focus(), 250);
+}
+
+(function initChat() {
+  $('#quick').innerHTML = QUICK.map((q) => `<button type="button" data-q="${esc(q)}">${esc(q)}</button>`).join('');
+  $('#quick').onclick = (e) => { const b = e.target.closest('[data-q]'); if (b) sendChat(b.dataset.q); };
+  $('#chatbtn').onclick = () => setChatOpen(!Chat.open);
+  $('#chatclose').onclick = () => setChatOpen(false);
+  $('#chatform').onsubmit = (e) => { e.preventDefault(); const i = $('#chatin'); sendChat(i.value); i.value = ''; };
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && Chat.open) setChatOpen(false); });
+})();
 
 /* ---- turn needle ---- */
 function updateNeedle(g) {

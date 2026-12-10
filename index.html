@@ -17,6 +17,17 @@
   <canvas id="confetti" aria-hidden="true"></canvas>
   <div id="toast" class="toast" hidden></div>
 
+  <button id="chatbtn" class="chatfab" hidden aria-label="Open chat">💬<span class="unread" id="unread" hidden></span></button>
+  <aside id="chat" class="chatpanel" aria-label="Chat">
+    <header class="chathead"><b>💬 Room chat</b><button id="chatclose" class="iconbtn" aria-label="Close chat">✕</button></header>
+    <div id="chatlist" class="chatlist" aria-live="polite"></div>
+    <div class="quick" id="quick"></div>
+    <form id="chatform" class="chatform" autocomplete="off">
+      <input id="chatin" class="field" maxlength="160" placeholder="Say something…" />
+      <button class="btn" type="submit" aria-label="Send">➤</button>
+    </form>
+  </aside>
+
   <div id="picker" class="modal" hidden>
     <div class="wheel-wrap">
       <div class="wheel-title">Pick a color</div>

@@ -28,6 +28,7 @@ Practice mode (you + 1–14 bots) works even before Firebase is set up.
 - A glowing pointer orbits the piles toward whoever's turn it is; landing cards send a color ripple across the textured felt; +4s shake the screen.
 - On desktop, playable cards tilt in 3D and catch the light as you hover them.
 - **Emoji reactions** (😂 🔥 😡 😱 👏 💀) float up from a player's seat for everyone in the room; bots react too in practice mode.
+- **Room chat** — 💬 button in the lobby and during games. Messages also pop up as speech bubbles over the sender's seat, with an unread badge when the panel is closed and quick-chat buttons (gg 🤝, rematch?, …). Rooms keep the last ~50 messages; chat is deleted with the room. Bots answer back in practice mode.
 - Built-in sound effects with no audio files (mute button in the top bar). Works on phones and respects "reduce motion".
 - Fonts: Lilita One + Nunito from Google Fonts. If they can't load, the game falls back to system fonts.
 
