@@ -1085,10 +1085,11 @@ function showVoiceHelp(code) {
   };
   document.body.append(m);
 }
+let joinedAt = 0;
 async function joinVoice() {
   if (!voice) return;
   // Try the mic first: some in-app browsers (e.g. WhatsApp on Android) do allow it.
-  if (await voice.join()) toast('🎙️ You joined voice chat');
+  if (await voice.join()) { joinedAt = Date.now(); toast("🎙️ You're live — everyone in voice can hear you"); }
 }
 function startVoice(code) {
   stopVoice();
@@ -1133,6 +1134,9 @@ function applyVoiceUI() {
   $('#vleave').hidden = !s.joined;
   $('#vmute').textContent = s.muted ? '🔇' : '🎙️';
   $('#vmute').classList.toggle('off', !!s.muted);
+  $('#vmute').classList.toggle('live', !s.muted);
+  $('#vmute').classList.toggle('talking', !s.muted && !!s.speaking?.has(me));
+  $('#mutedbanner').hidden = !(can && s.joined && s.muted);
   $('#vmute').setAttribute('aria-label', s.muted ? 'Unmute microphone' : 'Mute microphone');
   const vc = $('#vcount');
   vc.hidden = !count;
@@ -1152,7 +1156,12 @@ function applyVoiceUI() {
 }
 (function initVoiceButtons() {
   $('#vjoin').onclick = joinVoice;
-  $('#vmute').onclick = () => voice?.setMuted(!vstate?.muted);
+  $('#vmute').onclick = () => {
+    if (!vstate?.muted && Date.now() - joinedAt < 1500) return; // ignore the double-tap right after joining
+    voice?.setMuted(!vstate?.muted);
+    toast(vstate?.muted ? "🎙️ You're live again" : '🔇 Muted — others can\'t hear you');
+  };
+  $('#mutedbanner').onclick = () => { voice?.setMuted(false); toast("🎙️ You're live again"); };
   $('#vleave').onclick = () => { voice?.leave(); toast('Left voice chat'); };
 })();
 

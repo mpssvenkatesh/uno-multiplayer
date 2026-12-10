@@ -65,6 +65,9 @@ try:
         ok(wait(lambda: host.is_visible('#vmute')), 'host joined voice')
         guest.eval_on_selector('#vjoin', JS)
         ok(wait(lambda: guest.is_visible('#vmute')), 'guest joined voice')
+        guest.eval_on_selector('#vmute', JS)  # accidental second tap right after joining
+        time.sleep(0.8)
+        ok(not guest.is_visible('#mutedbanner'), 'double-tap right after joining does not mute')
         ok(wait(lambda: host.evaluate("() => [...document.querySelectorAll('.pchip.invoice')].length") == 2), 'both shown as in voice in lobby')
         ok(wait(lambda: host.query_selector('.pchip.invoice.vwait') is None and guest.query_selector('.pchip.invoice.vwait') is None, 20), 'voice connected (no ⏳ left)')
         ok(wait(lambda: host.query_selector('.pchip.speaking') is not None, 15), 'talking indicator lights up (fake mic tone)')
@@ -76,9 +79,16 @@ try:
         ok(wait(lambda: guest.query_selector('.seat.speaking') is not None or host.query_selector('.seat.speaking') is not None, 15), 'talking glow at the table')
         host.screenshot(path=os.path.join(ROOT, 'tests', 'v6-online-voice.png'))
 
-        # mute
+        # mute (after the double-tap guard window)
+        time.sleep(1.6)
         guest.eval_on_selector('#vmute', JS)
         ok(wait(lambda: host.query_selector('.seat.invoice.vmuted') is not None), 'mute shows 🔇 to others')
+        ok(guest.is_visible('#mutedbanner'), '"You\'re muted" banner shown to the muted player')
+        guest.screenshot(path=os.path.join(ROOT, 'tests', 'v7-muted.png'))
+        guest.eval_on_selector('#mutedbanner', JS)
+        ok(wait(lambda: host.query_selector('.seat.invoice.vmuted') is None) and not guest.is_visible('#mutedbanner'), 'tapping the banner unmutes')
+        guest.eval_on_selector('#vmute', JS)
+        ok(wait(lambda: host.query_selector('.seat.invoice.vmuted') is not None), 'mute again for the next checks')
 
         # a move syncs
         def play_any():
