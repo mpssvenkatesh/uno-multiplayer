@@ -586,9 +586,9 @@ function buildGame() {
         <div class="acts">
           <div style="position:relative">
             <button class="reactbtn" id="reactbtn" aria-label="Send a reaction">😄</button>
-            <button class="pttbtn" id="pttgame" aria-label="Hold to talk">🎤</button>
             <div class="tray" id="tray">${EMOJIS.map((e) => `<button data-e="${e}">${e}</button>`).join('')}</div>
           </div>
+          <button class="pttbtn" id="pttgame" aria-label="Hold to talk">🎤</button>
           <div class="selbar" id="selbar" hidden><button class="selplay" id="selplay">Play 1 card</button><button class="passbtn" id="selcancel" aria-label="Cancel selection">✕</button></div>
           <button class="passbtn" id="pass" hidden>Pass ➜</button>
           <button class="callbtn" id="call">LAST CARD!</button>
