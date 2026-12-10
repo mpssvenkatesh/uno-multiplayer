@@ -1,7 +1,6 @@
 import * as G from './game.js';
 import { firebaseConfig } from './firebase-config.js';
 import { createVoice, firebaseVoiceTransport } from './voice.js';
-import { createPTT, PTT_MAX_MS } from './ptt.js';
 
 const ROOT = 'uno-rooms';
 const $ = (s, el = document) => el.querySelector(s);
@@ -65,7 +64,7 @@ const Sound = (() => {
     chat() { tone(1046, 0.07, 'sine', 0.07); tone(1568, 0.12, 'sine', 0.06, 0.06); },
   };
 })();
-document.addEventListener('pointerdown', () => { Sound.unlock(); voice?.resume(); ptt?.unlock(); }, { once: false, passive: true });
+document.addEventListener('pointerdown', () => { Sound.unlock(); voice?.resume(); }, { once: false, passive: true });
 
 /* ================= Helpers ================= */
 function toast(msg) {
@@ -588,7 +587,6 @@ function buildGame() {
             <button class="reactbtn" id="reactbtn" aria-label="Send a reaction">😄</button>
             <div class="tray" id="tray">${EMOJIS.map((e) => `<button data-e="${e}">${e}</button>`).join('')}</div>
           </div>
-          <button class="pttbtn" id="pttgame" aria-label="Hold to talk">🎤</button>
           <div class="selbar" id="selbar" hidden><button class="selplay" id="selplay">Play 1 card</button><button class="passbtn" id="selcancel" aria-label="Cancel selection">✕</button></div>
           <button class="passbtn" id="pass" hidden>Pass ➜</button>
           <button class="callbtn" id="call">LAST CARD!</button>
@@ -1113,102 +1111,11 @@ function startVoice(code) {
     },
   });
   voice.watch();
-  listenClips(code);
 }
 function stopVoice() {
   if (voice) { voice.destroy(); voice = null; }
   vstate = null;
-  clipUnsub?.(); clipUnsub = null;
-  clipTalking.clear();
   applyVoiceUI();
-}
-
-/* ---- walkie-talkie clips ---- */
-var ptt = null;
-const clipTalking = new Set();
-let clipUnsub = null;
-function pttError(msg, code) {
-  if (isInAppBrowser() && ['blocked', 'unsupported', 'nomic'].includes(code)) return showVoiceHelp('inapp');
-  VOICE_HELP[code] ? showVoiceHelp(code) : toast(msg);
-}
-async function listenClips(code) {
-  const r = fb.ref(fb.db, `uno-voice/${code}/clips`);
-  const seen = new Set();
-  try { const snap = await fb.get(r); Object.keys(snap.val() || {}).forEach((k) => seen.add(k)); } catch {}
-  if (!backend || backend.code !== code) return;
-  clipUnsub = fb.onChildAdded(r, (s) => {
-    if (seen.has(s.key)) return;
-    seen.add(s.key);
-    const c = s.val();
-    if (!c || !c.d || c.by === me) return;
-    playClip(c.by, c.d, c.name);
-  });
-}
-function playClip(by, b64, name) {
-  ptt.play(b64, {
-    onStart: () => { clipTalking.add(by); applyVoiceUI(); bubble(by, '🎤 …', 2500); if (screen !== 'game') toast(`🎤 ${name || nameOf(by)}`); },
-    onEnd: () => { clipTalking.delete(by); applyVoiceUI(); },
-  });
-}
-async function sendClip(clip) {
-  if (backend?.kind === 'online') {
-    try {
-      const r = await fb.push(fb.ref(fb.db, `uno-voice/${backend.code}/clips`), { by: me, name: myName, d: clip.b64, ms: clip.ms, t: Date.now() });
-      setTimeout(() => fb.remove(r).catch(() => {}), 60000); // clips are temporary
-      toast(`🎤 Sent (${(clip.ms / 1000).toFixed(1)}s)`);
-    } catch { toast('Voice message not sent — check your connection.'); }
-  } else {
-    toast('🎤 Practice: this is how others will hear you');
-    playClip(me, clip.b64, myName);
-  }
-}
-function bindPTT(btn) {
-  if (!btn || btn._ptt) return;
-  btn._ptt = true;
-  let pressed = false, cancel = false, x0 = 0, y0 = 0, timer = null, ticker = null;
-  const bar = $('#recbar');
-  const showBar = (on) => { bar.hidden = !on; document.body.classList.toggle('recording', on); };
-  const finish = () => {
-    if (!pressed) return;
-    pressed = false;
-    clearTimeout(timer); clearInterval(ticker);
-    btn.classList.remove('rec');
-    showBar(false);
-    const res = ptt.stop(!cancel);
-    if (res?.b64) sendClip(res);
-    else if (res?.tooShort) toast('Hold the 🎤 button while you talk');
-  };
-  btn.addEventListener('contextmenu', (e) => e.preventDefault());
-  btn.addEventListener('pointerdown', async (e) => {
-    e.preventDefault();
-    if (pressed) return;
-    pressed = true; cancel = false; x0 = e.clientX; y0 = e.clientY;
-    try { btn.setPointerCapture(e.pointerId); } catch {}
-    btn.classList.add('rec');
-    const ok = await ptt.start();
-    if (!ok) { pressed = false; btn.classList.remove('rec'); return; }
-    if (!pressed) { ptt.stop(false); return; } // released while the mic was starting
-    const t0 = performance.now();
-    showBar(true);
-    $('#rechint').textContent = 'Release to send · slide away to cancel';
-    bar.classList.remove('cancel');
-    ticker = setInterval(() => {
-      $('#rectime').textContent = `${((performance.now() - t0) / 1000).toFixed(1)}s`;
-      $('#reclevel').style.transform = `scaleX(${Math.min(1, ptt.level * 6)})`;
-    }, 80);
-    timer = setTimeout(finish, PTT_MAX_MS); // auto-send at the limit
-  });
-  btn.addEventListener('pointermove', (e) => {
-    if (!pressed) return;
-    const far = Math.hypot(e.clientX - x0, e.clientY - y0) > 90;
-    if (far !== cancel) {
-      cancel = far;
-      bar.classList.toggle('cancel', cancel);
-      $('#rechint').textContent = cancel ? 'Release to cancel' : 'Release to send · slide away to cancel';
-    }
-  });
-  btn.addEventListener('pointerup', finish);
-  btn.addEventListener('pointercancel', () => { cancel = true; finish(); });
 }
 function voiceSounds(was, s) {
   if (!was || !s.joined) return;
@@ -1218,9 +1125,6 @@ function voiceSounds(was, s) {
 function applyVoiceUI() {
   const bar = $('#voicebar');
   const can = !!(voice && room && backend?.kind === 'online');
-  $('#pttfab').hidden = !(room && backend) || screen === 'game';
-  bindPTT($('#pttfab'));
-  bindPTT($('#pttgame'));
   bar.hidden = !can;
   const s = vstate || { joined: false, muted: false, members: {}, speaking: new Set() };
   const count = Object.keys(s.members || {}).length;
@@ -1242,7 +1146,7 @@ function applyVoiceUI() {
     const id = el.dataset.vid, m = s.members?.[id];
     el.classList.toggle('invoice', !!m);
     el.classList.toggle('vmuted', !!m?.muted);
-    el.classList.toggle('speaking', (!!m && s.speaking?.has(id)) || clipTalking.has(id));
+    el.classList.toggle('speaking', !!m && s.speaking?.has(id));
     // Connection health (only meaningful once I'm in voice myself).
     const cs = s.joined && m && id !== me ? (s.conn?.[id] || 'connecting') : null;
     el.classList.toggle('vfail', cs === 'failed');
@@ -1497,7 +1401,6 @@ addEventListener('resize', () => {
   rT = setTimeout(() => { if (screen === 'game' && S) { layoutTable(); layoutHand(); room?.game && updateNeedle(room.game); } }, 60);
 });
 document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#tray, #reactbtn')) $('#tray')?.classList.remove('open'); });
-ptt = createPTT({ onError: pttError });
 const qCode = new URLSearchParams(location.search).get('room');
 renderHome();
 if (online && qCode && myName) joinRoom(qCode).catch(() => {});

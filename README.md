@@ -9,7 +9,6 @@ A room-code card game with UNO-style rules. Plain HTML/JS + Firebase Realtime Da
 | `app.js` | Rooms, lobby, table UI, Firebase sync, practice-vs-bots mode |
 | `game.js` | All the rules (no Firebase/DOM) |
 | `voice.js` | Voice chat (WebRTC mesh + Firebase signaling) |
-| `ptt.js` | Walkie-talkie clips (8 kHz μ-law, decoded in the browser) |
 | `firebase-config.js` | **Paste your Firebase config here** |
 | `database.rules.json` | Realtime Database rules (`uno-rooms`, `uno-voice`, plus bingo's `rooms`) |
 
@@ -31,7 +30,6 @@ Practice mode (you + 1–14 bots) works even before Firebase is set up.
 - On desktop, playable cards tilt in 3D and catch the light as you hover them.
 - **Emoji reactions** (😂 🔥 😡 😱 👏 💀) float up from a player's seat for everyone in the room; bots react too in practice mode.
 - **Room chat** — 💬 button in the lobby and during games. Messages also pop up as speech bubbles over the sender's seat, with an unread badge when the panel is closed and quick-chat buttons (gg 🤝, rematch?, …). Rooms keep the last ~50 messages; chat is deleted with the room. Bots answer back in practice mode.
-- **Walkie-talkie** — hold the orange 🎤 (bottom-left in the lobby, next to 😄 at the table), talk up to 8 s, let go: everyone in the room hears the clip a second later and your avatar glows while it plays. Slide away to cancel. Clips go through Firebase like chat (~10 KB per second of speech, deleted after a minute), so they work on **every** network, including mobile data where live voice can't connect. In practice mode it plays your clip back so you can hear yourself.
 - **Voice chat** — tap the green 🎙️ in an online room (lobby or game) to talk. Your browser asks for the microphone once. Then you get 🎙️/🔇 mute and 📞 hang-up; the number on the mic shows who's in voice, and avatars glow green while someone is talking. Audio goes straight between players (WebRTC), only Firebase is used to connect them — no extra service or cost.
   - Works best with **up to ~8 talkers** (everyone connects to everyone; 15 is possible on good Wi-Fi). Headphones avoid echo.
   - **If voice won't start**, the game shows a help screen with the fix: links opened inside WhatsApp/Instagram/Telegram (open in Chrome/Safari instead), a blocked microphone (step-by-step for Android, iPhone, laptop), or a mic busy with a call.
