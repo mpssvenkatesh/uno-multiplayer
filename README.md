@@ -1,6 +1,6 @@
 # Last Card — multiplayer card game (2–15 players)
 
-A room-code card game with UNO-style rules. Plain HTML/JS + Firebase Realtime Database, deploys to Vercel as a static site (same setup as bingo-friends).
+A room-code card game with UNO-style rules. Plain HTML/JS + Firebase Realtime Database, is hosted free on GitHub Pages.
 
 ## Files
 | File | What it does |
@@ -16,7 +16,7 @@ A room-code card game with UNO-style rules. Plain HTML/JS + Firebase Realtime Da
 1. **Firebase** — reuse your bingo project or make a new one. Make sure *Realtime Database* is enabled.
    Copy the web app config (Project settings → Your apps → Config) into `firebase-config.js`, including `databaseURL`.
 2. **Rules** — Realtime Database → Rules. If the project already has bingo rules, *add* the `"uno-rooms"` block next to them instead of replacing everything.
-3. **Deploy** — in Vercel: *Add New → Project → Import* `uno-multiplayer` (Framework preset: *Other*, no build command, output directory left blank). Every push to `main` redeploys.
+3. **Hosting** — the game is served by **GitHub Pages** from the `main` branch (repo Settings → Pages): **https://mpssvenkatesh.github.io/uno-multiplayer/**. Every push to `main` republishes it in about a minute. (It was on Vercel until the free Vercel account was paused for going over its usage limits.)
 4. **Run locally** — `npm run dev`, then open http://localhost:5173 (opening `index.html` directly won't work because of ES modules).
 5. **Rules check** — `npm test` simulates 4,200 bot games (2–15 players, with and without house rules), checks no cards are lost or duplicated, and checks each stacking/doubles rule. `python3 tests/ui3.py` plays rounds in a real browser and `python3 tests/voice_test.py` connects 3 tabs with real WebRTC audio, and `python3 tests/online_test.py` runs the whole online flow (rooms, chat, game, voice, help screens) against an in-browser stand-in for Firebase (all need Playwright).
 
