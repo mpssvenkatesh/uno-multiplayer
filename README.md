@@ -1,6 +1,6 @@
 # Last Card — multiplayer card game (2–15 players)
 
-A room-code card game with UNO-style rules. Plain HTML/JS + Firebase Realtime Database, is hosted free on GitHub Pages.
+A room-code card game with UNO-style rules. Plain HTML/JS + Firebase Realtime Database, hosted free on Firebase Hosting: **https://last-card-friends.web.app**
 
 ## Files
 | File | What it does |
@@ -9,14 +9,13 @@ A room-code card game with UNO-style rules. Plain HTML/JS + Firebase Realtime Da
 | `app.js` | Rooms, lobby, table UI, Firebase sync, practice-vs-bots mode |
 | `game.js` | All the rules (no Firebase/DOM) |
 | `voice.js` | Voice chat (WebRTC between players + Firebase to connect them) |
-| `firebase-config.js` | **Paste your Firebase config here** |
-| `database.rules.json` | Realtime Database rules (`uno-rooms`, `uno-voice`, plus bingo's `rooms`) |
+| `firebase-config.js` | Firebase web config (project `last-card-friends`) |
+| `database.rules.json` | Realtime Database rules (`uno-rooms`, `uno-voice`) |
 
 ## Setup
-1. **Firebase** — reuse your bingo project or make a new one. Make sure *Realtime Database* is enabled.
-   Copy the web app config (Project settings → Your apps → Config) into `firebase-config.js`, including `databaseURL`.
-2. **Rules** — Realtime Database → Rules. If the project already has bingo rules, *add* the `"uno-rooms"` block next to them instead of replacing everything.
-3. **Hosting** — the game is served by **GitHub Pages** from the `main` branch (repo Settings → Pages): **https://mpssvenkatesh.github.io/uno-multiplayer/**. Every push to `main` republishes it in about a minute. (It was on Vercel until the free Vercel account was paused for going over its usage limits.)
+1. **Firebase** — the game has its own project, `last-card-friends` (it used to share the Bingo project's database).
+2. **Rules** — `firebase.cmd deploy --only database` publishes `database.rules.json`. Rules are deployed by hand, never by the workflow.
+3. **Hosting** — every push to `main` deploys to Firebase Hosting via `.github/workflows/deploy.yml` (keyless: Workload Identity, no stored secret). The old GitHub Pages copy at https://mpssvenkatesh.github.io/uno-multiplayer/ also uses the new database until it is switched off.
 4. **Run locally** — `npm run dev`, then open http://localhost:5173 (opening `index.html` directly won't work because of ES modules).
 5. **Rules check** — `npm test` simulates 4,200 bot games (2–15 players, with and without house rules), checks no cards are lost or duplicated, and checks each stacking/doubles rule. `python3 tests/ui3.py` plays rounds in a real browser and `python3 tests/voice_test.py` connects 3 tabs with real WebRTC audio, and `python3 tests/online_test.py` runs the whole online flow (rooms, chat, game, voice, help screens) against an in-browser stand-in for Firebase (all need Playwright).
 

@@ -2,3 +2,5 @@
 .vercel
 node_modules/
 tests/*.png
+.firebase/
+firebase-debug.log
