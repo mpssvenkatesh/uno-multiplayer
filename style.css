@@ -229,11 +229,7 @@ body.in-game #bgcards { opacity: 0; }
   color: var(--cur); opacity: 0.85; pointer-events: none; animation: spin 14s linear infinite;
   filter: drop-shadow(0 0 6px var(--cur));
 }
-.dirring.ccw { animation-direction: reverse; }
-.dirring.flip { animation: spin 14s linear infinite, flipPulse 0.7s var(--spring); }
-.dirring.ccw.flip { animation: spin 14s linear infinite reverse, flipPulse 0.7s var(--spring); }
 @keyframes spin { to { rotate: 360deg; } }
-@keyframes flipPulse { 40% { scale: 1.25; } }
 
 .deck { position: relative; width: var(--pw); height: calc(var(--pw) * 1.48); border-radius: 12px; }
 .deck .card { position: absolute; left: 0; top: 0; }
@@ -469,12 +465,12 @@ body.in-game #bgcards .card { opacity: 0; }
   background:
     var(--noise),
     radial-gradient(ellipse at 50% 30%, rgba(255, 255, 255, 0.13), transparent 55%),
-    radial-gradient(ellipse at 50% 50%, #1f8566 0%, #155c49 55%, #0b3a2f 100%);
+    radial-gradient(ellipse at 50% 50%, var(--felt1, #1f8566) 0%, var(--felt2, #155c49) 55%, var(--felt3, #0b3a2f) 100%);
   background-blend-mode: overlay, normal, normal;
   box-shadow:
     inset 0 0 0 3px rgba(255, 255, 255, 0.06),
     inset 0 0 90px rgba(0, 0, 0, 0.6),
-    0 0 0 9px #241a52,
+    0 0 0 9px var(--rim, #241a52),
     0 0 0 12px #120c2c,
     0 0 0 14px color-mix(in oklab, var(--cur) 70%, white),
     0 0 60px 8px color-mix(in oklab, var(--cur) 50%, transparent),
@@ -486,6 +482,18 @@ body.in-game #bgcards .card { opacity: 0; }
 }
 .felt.flash { animation: feltFlash 0.6s ease-out; }
 @keyframes feltFlash { 30% { filter: brightness(1.25) saturate(1.2); } }
+
+/* Festival table themes: body[data-theme] set from app.js */
+body[data-theme='christmas'] { --felt1: #23794f; --felt2: #14543a; --felt3: #0a3122; --rim: #8e1c2e; }
+body[data-theme='newyear'] { --felt1: #2f3680; --felt2: #1c2156; --felt3: #0e1233; --rim: #b8921c; }
+body[data-theme='diwali'] { --felt1: #8a2f7c; --felt2: #5e1f56; --felt3: #361033; --rim: #d9801a; }
+body[data-theme='holi'] { --felt1: #2c86c2; --felt2: #1d5f8e; --felt3: #113b5a; --rim: #e8418f; }
+body[data-theme='halloween'] { --felt1: #43305c; --felt2: #2a1d3b; --felt3: #160f21; --rim: #e86a12; }
+body[data-theme='sankranti'] { --felt1: #9a7622; --felt2: #6c5112; --felt3: #3f2e08; --rim: #2f9e5a; }
+body[data-theme='independence'] { --felt1: #1f4a8f; --felt2: #153463; --felt3: #0b1d3a; --rim: #e8892a; }
+.festive { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 1; }
+.festive span { position: absolute; top: -40px; font-size: var(--fs); opacity: 0.55; animation: festFall var(--fd) linear var(--fdl) infinite; }
+@keyframes festFall { to { transform: translate(var(--fx), calc(100vh + 80px)) rotate(var(--fr)); } }
 .game.shake { animation: screenShake 0.45s; }
 @keyframes screenShake { 15% { translate: -7px 3px; } 30% { translate: 6px -4px; } 45% { translate: -5px 2px; } 60% { translate: 4px -2px; } 80% { translate: -2px 1px; } }
 
@@ -742,6 +750,7 @@ body:not(.in-game) .mutedbanner { top: auto; bottom: 86px; }
 }
 @media (max-height: 640px) and (min-width: 641px) { :root { --cw: 70px; --pw: 78px; } }
 @media (prefers-reduced-motion: reduce) {
+  .festive { display: none; }
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
 

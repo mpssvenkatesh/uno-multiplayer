@@ -545,6 +545,41 @@ function renderLobby() {
   app.querySelectorAll('[data-rule]').forEach((cb) => (cb.onchange = () => actions.setRule(cb.dataset.rule, cb.checked)));
 }
 
+/* ================= Festival themes ================= */
+const THEMES = {
+  classic: { name: 'Classic', fx: [] },
+  christmas: { name: 'Christmas', fx: ['❄️', '❄️', '🎄', '⭐', '🎁'] },
+  newyear: { name: 'New Year', fx: ['🎆', '✨', '🥂', '🎉'] },
+  diwali: { name: 'Diwali', fx: ['🪔', '✨', '🎆', '🌼'] },
+  holi: { name: 'Holi', fx: ['🎨', '💦', '🌸', '💛', '💜'] },
+  halloween: { name: 'Halloween', fx: ['🎃', '👻', '🦇', '🕸️'] },
+  sankranti: { name: 'Sankranti', fx: ['🪁', '🌾', '☀️', '🪁'] },
+  independence: { name: 'Independence Day', fx: ['🇮🇳', '🪁', '✨'] },
+};
+// shortcut: lunar-calendar festival dates listed through 2028; add later years when they run out.
+const MOVING = { diwali: ['2026-11-08', '2027-10-29', '2028-10-17'], holi: ['2026-03-04', '2027-03-22', '2028-03-11'] };
+function festivalFor(d = new Date()) {
+  for (const [id, days] of Object.entries(MOVING)) for (const s of days) { const diff = (d - new Date(s + 'T00:00')) / 864e5; if (diff > -4 && diff < 3) return id; }
+  const md = (d.getMonth() + 1) * 100 + d.getDate();
+  if (md >= 1213 && md <= 1226) return 'christmas';
+  if (md >= 1229 || md <= 102) return 'newyear';
+  if (md >= 113 && md <= 116) return 'sankranti';
+  if (md >= 1025 && md <= 1031) return 'halloween';
+  if (md >= 813 && md <= 815) return 'independence';
+  return 'classic';
+}
+console.assert(festivalFor(new Date(2026, 11, 20)) === 'christmas' && festivalFor(new Date(2027, 0, 1)) === 'newyear' && festivalFor(new Date(2026, 10, 9)) === 'diwali' && festivalFor(new Date(2026, 5, 1)) === 'classic', 'festivalFor');
+const themePref = () => localStorage.getItem('lc-theme') || 'auto';
+function applyTheme() {
+  const id = themePref() === 'auto' ? festivalFor() : themePref();
+  document.body.dataset.theme = THEMES[id] ? id : 'classic';
+  const box = $('#festive');
+  if (!box) return;
+  const fx = THEMES[document.body.dataset.theme].fx;
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  box.innerHTML = fx.length ? Array.from({ length: 14 }, (_, i) => `<span style="left:${rnd(0, 100)}%;--fs:${rnd(14, 26)}px;--fd:${rnd(9, 16)}s;--fdl:${-rnd(0, 16)}s;--fx:${rnd(-60, 60)}px;--fr:${rnd(-200, 200)}deg">${fx[i % fx.length]}</span>`).join('') : '';
+}
+
 /* ================= Game screen ================= */
 function buildGame() {
   setScreen('game');
@@ -555,11 +590,13 @@ function buildGame() {
       <span class="chip hide-sm" id="pcount"></span>
       <span class="chip hide-sm" id="ruleschip"></span>
       <span class="spacer"></span>
+      <button class="iconbtn" id="themebtn" title="Table theme" aria-label="Change table theme">🎨</button>
       <button class="iconbtn" id="snd" title="Sound"></button>
       <button class="iconbtn" id="leave" title="Leave">⏻</button>
     </header>
     <div class="arena" id="arena">
       <div class="felt" id="felt"></div>
+      <div class="festive" id="festive" aria-hidden="true"></div>
       <div class="center" id="center">
         <div class="needle hidden" id="needle"><i></i></div>
         <svg class="dirring" id="dirring" viewBox="0 0 100 100" aria-hidden="true">
@@ -606,6 +643,14 @@ function buildGame() {
   const showSnd = () => (snd.textContent = Sound.muted ? '🔇' : '🔊');
   showSnd();
   snd.onclick = () => { Sound.toggle(); showSnd(); };
+  applyTheme();
+  $('#themebtn').onclick = () => {
+    const opts = ['auto', ...Object.keys(THEMES)];
+    const next = opts[(opts.indexOf(themePref()) + 1) % opts.length];
+    localStorage.setItem('lc-theme', next);
+    applyTheme();
+    toast(next === 'auto' ? `Theme: Auto (${THEMES[document.body.dataset.theme].name})` : `Theme: ${THEMES[next].name}`);
+  };
   $('#leave').onclick = () => { if (backend.kind === 'local' || confirm('Leave this game? Your cards go back in the deck.')) actions.leave(); };
   $('#deck').onclick = () => { if ($('#deck').classList.contains('can')) actions.draw(); };
   $('#call').onclick = actions.call;
@@ -652,7 +697,9 @@ function updateGame(g, ev) {
   $('#deckcnt').textContent = `${g.draw.length} left`;
   $('#colorname').textContent = G.COLOR_NAMES[g.color];
   const ring = $('#dirring');
-  ring.classList.toggle('ccw', g.dir !== 1);
+  // playbackRate reverses from the current angle; flipping animation-direction made the ring jump.
+  const spin = ring.getAnimations().find((a) => a.animationName === 'spin');
+  if (spin) spin.playbackRate = g.dir === 1 ? 1 : -1;
 
   // status
   const st = $('#status');
@@ -976,8 +1023,7 @@ function playEffects(g, ev) {
       Sound.action();
       burst('REVERSE!', COLOR_HEX[g.color]);
       const ring = $('#dirring');
-      ring.classList.remove('flip'); void ring.getBBox?.(); ring.classList.add('flip');
-      setTimeout(() => ring.classList.remove('flip'), 800);
+      ring.animate([{ scale: 1 }, { scale: 1.25, offset: 0.4 }, { scale: 1 }], { duration: 700, easing: 'cubic-bezier(0.34, 1.56, 0.64, 1)' });
     } else if (e.t === 'stack') {
       Sound.action();
       if (e.n === 4) Sound.wild();
