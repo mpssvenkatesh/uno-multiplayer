@@ -5,6 +5,7 @@
     "uno-rooms": {
       "$code": { ".read": true, ".write": true, ".validate": "$code.matches(/^[A-Z]{4}$/)" }
     },
+    "uno-quick": { ".read": true, ".write": true, ".validate": "newData.isString() && newData.val().matches(/^[A-Z]{4}$/)" },
     "uno-voice": {
       "$code": { ".read": true, ".write": true, ".validate": "$code.matches(/^[A-Z]{4}$/)" }
     }

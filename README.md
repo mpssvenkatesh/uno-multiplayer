@@ -38,6 +38,7 @@ Practice mode (you + 1–14 bots) works even before Firebase is set up.
 
 ## How to play
 - Host creates a room and shares the 4-letter code or invite link. Up to 15 players join, host presses **Start**.
+- **⚡ Quick play** puts strangers together: it joins the open public room (path `uno-quick` holds its code) or opens a new one. A public room stops being offered once its game starts, it is full, or nobody in it is connected (a new room counts as alive for 15 s). In a public room anyone can deal, so an idle host can't block the table.
 - Match the top card by **color** or **number/symbol**, or play a Wild. Can't play? Tap the draw pile; if the drawn card fits you may play it, otherwise pass.
 - **Skip**, **Reverse** (acts as Skip with 2 players), **+2**, **Wild**, **Wild +4** (next player draws and loses their turn).
 - With 2 cards left press **📣 Last card!** If someone hits 1 card without calling, everyone else sees a **Catch!** button — catching them gives them +2. The window closes when the next card is played.

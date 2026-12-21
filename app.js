@@ -3,6 +3,7 @@ import { firebaseConfig } from './firebase-config.js';
 import { createVoice, firebaseVoiceTransport } from './voice.js';
 
 const ROOT = 'uno-rooms';
+const QUICK_PATH = 'uno-quick'; // code of the open public room for Quick play
 const $ = (s, el = document) => el.querySelector(s);
 const app = $('#app');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -153,18 +154,48 @@ function newCode() {
   return Array.from({ length: 4 }, () => L[Math.floor(Math.random() * L.length)]).join('');
 }
 
-async function createRoom() {
-  if (!saveName()) return;
+async function makeRoom(pub) {
   const f = await loadFirebase();
   for (let tries = 0; tries < 5; tries++) {
     const code = newCode();
     const res = await f.runTransaction(f.ref(f.db, `${ROOT}/${code}`), (r) => {
       if (r) return; // taken
-      return { host: me, status: 'lobby', created: Date.now(), settings: savedRules(), players: { [me]: { name: myName, joined: Date.now(), wins: 0 } } };
+      return { host: me, status: 'lobby', created: Date.now(), settings: savedRules(), ...(pub ? { public: true } : {}), players: { [me]: { name: myName, joined: Date.now(), wins: 0 } } };
     });
-    if (res.committed) return enterRoom(code);
+    if (res.committed) return code;
   }
   toast('Could not create a room, try again.');
+  return null;
+}
+
+async function createRoom() {
+  if (!saveName()) return;
+  const code = await makeRoom(false);
+  if (code) enterRoom(code);
+}
+
+// A public room is offered while it waits in the lobby, has a free seat and someone is still connected
+// (a brand-new room counts as alive for 15 s, before its creator's presence lands).
+const openForQuick = (r, now = Date.now()) =>
+  !!r?.public && r.status === 'lobby' && Object.keys(r.players || {}).length < G.MAX_PLAYERS &&
+  (Object.keys(r.presence || {}).length > 0 || now - (r.created || 0) < 15000);
+
+// Quick play: one shared pointer to the open public room, so nobody has to list rooms.
+async function quickPlay() {
+  if (!saveName()) return;
+  const f = await loadFirebase();
+  const qRef = f.ref(f.db, QUICK_PATH);
+  for (let tries = 0; tries < 3; tries++) {
+    const seen = (await f.get(qRef)).val() ?? null;
+    if (seen && openForQuick((await f.get(f.ref(f.db, `${ROOT}/${seen}`))).val())) return joinRoom(seen);
+    const code = await makeRoom(true);
+    if (!code) return;
+    // Claim the pointer only if nobody moved it since we looked; null first = Firebase's empty cache, retried with the server value.
+    const res = await f.runTransaction(qRef, (cur) => (cur === seen ? code : cur === null ? null : undefined));
+    if (res.committed && res.snapshot.val() === code) return enterRoom(code);
+    await f.remove(f.ref(f.db, `${ROOT}/${code}`)); // someone else opened a room first: join theirs instead
+  }
+  toast('Could not find a room, try again.');
 }
 
 async function joinRoom(code) {
@@ -266,7 +297,7 @@ function removeFromRoom(r, id, kicking) {
 }
 const actions = {
   start: () => backend.transact((r) => {
-    if (r.host !== me) return 'Only the host can start.';
+    if (r.host !== me && !r.public) return 'Only the host can start.';
     const ps = playerList(r);
     if (ps.length < 2) return 'Need at least 2 players.';
     r.game = G.newGame(ps.map((p) => p.id), Object.fromEntries(ps.map((p) => [p.id, p.name])), { ...G.DEFAULT_RULES, ...(r.settings || {}) });
@@ -475,6 +506,10 @@ function renderHome() {
       <div><div class="label">Your name</div><input id="name" class="field" maxlength="14" placeholder="e.g. Priya" value="${esc(myName)}" autocomplete="off" /></div>
     </div>
     <div class="glass stack">
+      <div class="label" style="margin:0">Play with anyone</div>
+      <button class="btn big blue" id="quick" ${online ? '' : 'disabled'}>⚡ Quick play</button>
+    </div>
+    <div class="glass stack">
       <div class="label" style="margin:0">Play with friends</div>
       <button class="btn big" id="create" ${online ? '' : 'disabled'}>Create a room</button>
       <div class="or">— OR JOIN —</div>
@@ -500,6 +535,7 @@ function renderHome() {
   $('#minus').onclick = () => { botN = Math.max(1, botN - 1); showN(); };
   $('#plus').onclick = () => { botN = Math.min(G.MAX_PLAYERS - 1, botN + 1); showN(); };
   $('#create').onclick = createRoom;
+  $('#quick').onclick = quickPlay;
   $('#join').onclick = () => joinRoom($('#code').value);
   $('#code').onkeydown = (e) => e.key === 'Enter' && joinRoom($('#code').value);
   $('#practice').onclick = () => { localStorage.setItem('lc-bots', botN); startPractice(botN); };
@@ -534,7 +570,8 @@ function renderLobby() {
       <div class="label">House rules${isHost ? '' : ' · set by host'}</div>
       <div class="rules">${Object.entries(RULE_INFO).map(([k, [t, d]]) => `<label class="rule ${isHost ? '' : 'ro'}"><span class="rt"><b>${t}</b><small>${d}</small></span><input type="checkbox" data-rule="${k}" ${room.settings?.[k] !== false ? 'checked' : ''} ${isHost ? '' : 'disabled'} /><span class="sw"></span></label>`).join('')}</div>
     </div>
-    ${isHost
+    ${room.public ? '<p class="note">🌍 Public room: strangers join with Quick play, and anyone can deal.</p>' : ''}
+    ${isHost || room.public
       ? `<button class="btn big" id="start" ${ps.length < 2 ? 'disabled' : ''}>${ps.length < 2 ? 'Need 2+ players' : `▶ Deal cards (${ps.length} players)`}</button>`
       : '<p class="waiting">Waiting for the host to deal<span class="dots"></span></p>'}
     <button class="btn ghost" id="leave">Leave room</button>
