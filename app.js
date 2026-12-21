@@ -492,6 +492,7 @@ function renderHome() {
       </div>
       <div class="rules compact">${Object.entries(RULE_INFO).map(([k, [t]]) => `<label class="rule"><span class="rt"><b>${t}</b></span><input type="checkbox" data-prule="${k}" ${savedRules()[k] ? 'checked' : ''} /><span class="sw"></span></label>`).join('')}</div>
     </div>
+    <p class="tagline"><a href="https://squadplay.in" style="color:inherit;text-decoration:underline">🎮 More games on SquadPlay</a></p>
   </div>`;
   app.querySelectorAll('[data-prule]').forEach((cb) => (cb.onchange = () => localStorage.setItem('lc-rules', JSON.stringify({ ...savedRules(), [cb.dataset.prule]: cb.checked }))));
   const showN = () => ($('#botn').textContent = `${botN} bot${botN > 1 ? 's' : ''}`);
