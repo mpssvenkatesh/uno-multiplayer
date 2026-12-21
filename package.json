@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node tests/sim.mjs",
+    "test": "node tests/sim.mjs && node tests/quick.mjs",
     "dev": "python3 -m http.server 5173"
   }
 }

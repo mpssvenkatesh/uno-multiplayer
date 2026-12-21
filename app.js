@@ -1,9 +1,10 @@
 import * as G from './game.js';
+import { QUICK_SIZES, roomCap, openForQuick, startKick, voteKick, settleKick } from './quick.js';
 import { firebaseConfig } from './firebase-config.js';
 import { createVoice, firebaseVoiceTransport } from './voice.js';
 
 const ROOT = 'uno-rooms';
-const QUICK_PATH = 'uno-quick'; // code of the open public room for Quick play
+const QUICK_PATH = 'uno-quick'; // uno-quick/<size>: code of the open public room for that table size
 const $ = (s, el = document) => el.querySelector(s);
 const app = $('#app');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -16,6 +17,7 @@ const COLOR_HEX = { r: '#ff3b4f', y: '#ffc928', g: '#1fc26b', b: '#2f8cff' };
 // Each browser tab is its own player (sessionStorage survives refresh).
 const me = sessionStorage.getItem('lc-id') || (() => { const id = 'p' + Math.random().toString(36).slice(2, 10); sessionStorage.setItem('lc-id', id); return id; })();
 let myName = localStorage.getItem('lc-name') || '';
+let quickSize = QUICK_SIZES.includes(+localStorage.getItem('lc-qsize')) ? +localStorage.getItem('lc-qsize') : 4;
 function savedRules() {
   try { return { ...G.DEFAULT_RULES, ...JSON.parse(localStorage.getItem('lc-rules') || '{}') }; } catch { return { ...G.DEFAULT_RULES }; }
 }
@@ -154,13 +156,13 @@ function newCode() {
   return Array.from({ length: 4 }, () => L[Math.floor(Math.random() * L.length)]).join('');
 }
 
-async function makeRoom(pub) {
+async function makeRoom(size) {
   const f = await loadFirebase();
   for (let tries = 0; tries < 5; tries++) {
     const code = newCode();
     const res = await f.runTransaction(f.ref(f.db, `${ROOT}/${code}`), (r) => {
       if (r) return; // taken
-      return { host: me, status: 'lobby', created: Date.now(), settings: savedRules(), ...(pub ? { public: true } : {}), players: { [me]: { name: myName, joined: Date.now(), wins: 0 } } };
+      return { host: me, status: 'lobby', created: Date.now(), settings: savedRules(), ...(size ? { public: true, size } : {}), players: { [me]: { name: myName, joined: Date.now(), wins: 0 } } };
     });
     if (res.committed) return code;
   }
@@ -170,25 +172,19 @@ async function makeRoom(pub) {
 
 async function createRoom() {
   if (!saveName()) return;
-  const code = await makeRoom(false);
+  const code = await makeRoom(0);
   if (code) enterRoom(code);
 }
 
-// A public room is offered while it waits in the lobby, has a free seat and someone is still connected
-// (a brand-new room counts as alive for 15 s, before its creator's presence lands).
-const openForQuick = (r, now = Date.now()) =>
-  !!r?.public && r.status === 'lobby' && Object.keys(r.players || {}).length < G.MAX_PLAYERS &&
-  (Object.keys(r.presence || {}).length > 0 || now - (r.created || 0) < 15000);
-
 // Quick play: one shared pointer to the open public room, so nobody has to list rooms.
-async function quickPlay() {
+async function quickPlay(size) {
   if (!saveName()) return;
   const f = await loadFirebase();
-  const qRef = f.ref(f.db, QUICK_PATH);
+  const qRef = f.ref(f.db, `${QUICK_PATH}/${size}`);
   for (let tries = 0; tries < 3; tries++) {
     const seen = (await f.get(qRef)).val() ?? null;
-    if (seen && openForQuick((await f.get(f.ref(f.db, `${ROOT}/${seen}`))).val())) return joinRoom(seen);
-    const code = await makeRoom(true);
+    if (seen && openForQuick((await f.get(f.ref(f.db, `${ROOT}/${seen}`))).val(), G.MAX_PLAYERS)) return joinRoom(seen);
+    const code = await makeRoom(size);
     if (!code) return;
     // Claim the pointer only if nobody moved it since we looked; null first = Firebase's empty cache, retried with the server value.
     const res = await f.runTransaction(qRef, (cur) => (cur === seen ? code : cur === null ? null : undefined));
@@ -206,7 +202,7 @@ async function joinRoom(code) {
   const err = await b.transact((r) => {
     if (r.players[me]) { r.players[me].name = myName; return null; }
     if (r.status !== 'lobby') return 'That game already started — wait for the next round.';
-    if (Object.keys(r.players).length >= G.MAX_PLAYERS) return `Room is full (${G.MAX_PLAYERS} players).`;
+    if (Object.keys(r.players).length >= roomCap(r, G.MAX_PLAYERS)) return `Room is full (${roomCap(r, G.MAX_PLAYERS)} players).`;
     r.players[me] = { name: myName, joined: Date.now(), wins: 0 };
     return null;
   });
@@ -285,8 +281,14 @@ function creditWin(r) {
   const w = r.game?.winner;
   if (w && !r.game.credited) { r.game.credited = true; if (r.players[w]) r.players[w].wins = (r.players[w].wins || 0) + 1; }
 }
+const onlineIds = (r) => new Set(Object.keys(r.presence || {}));
+// Removes the vote's target once everyone online agreed.
+function applyKick(r) {
+  const out = settleKick(r, onlineIds(r));
+  return out ? removeFromRoom(r, out, false) : null;
+}
 function removeFromRoom(r, id, kicking) {
-  if (kicking && r.host !== me) return 'Only the host can remove players.';
+  if (kicking && (r.host !== me || r.public)) return r.public ? 'Start a vote to remove someone.' : 'Only the host can remove players.';
   delete r.players[id];
   delete r.presence[id];
   delete r.reactions[id];
@@ -297,13 +299,24 @@ function removeFromRoom(r, id, kicking) {
 }
 const actions = {
   start: () => backend.transact((r) => {
-    if (r.host !== me && !r.public) return 'Only the host can start.';
+    if (r.host !== me) return 'Only the host can start.';
     const ps = playerList(r);
     if (ps.length < 2) return 'Need at least 2 players.';
     r.game = G.newGame(ps.map((p) => p.id), Object.fromEntries(ps.map((p) => [p.id, p.name])), { ...G.DEFAULT_RULES, ...(r.settings || {}) });
     r.status = 'playing';
     return null;
   }),
+  // Quick play rooms deal by themselves once every seat is taken.
+  autoStart: () => backend.transact((r) => {
+    const ps = playerList(r);
+    if (!r.public || r.status !== 'lobby' || ps.length < roomCap(r, G.MAX_PLAYERS)) return null;
+    r.game = G.newGame(ps.map((p) => p.id), Object.fromEntries(ps.map((p) => [p.id, p.name])), { ...G.DEFAULT_RULES, ...(r.settings || {}) });
+    r.status = 'playing';
+    return null;
+  }),
+  startKick: (t) => backend.transact((r) => startKick(r, me, t, onlineIds(r)) || applyKick(r)),
+  voteKick: (yes) => backend.transact((r) => voteKick(r, me, yes) || applyKick(r)),
+  settleKick: () => backend.transact((r) => applyKick(r)),
   toLobby: () => backend.transact((r) => { if (r.host !== me) return 'Only the host can do that.'; r.status = 'lobby'; r.game = null; return null; }),
   setRule: (key, val) => {
     localStorage.setItem('lc-rules', JSON.stringify({ ...savedRules(), [key]: val }));
@@ -479,8 +492,40 @@ function render() {
   if (!room) { renderHome(); syncChat(); return applyVoiceUI(); }
   if (room.status === 'lobby' || !room.game) renderLobby();
   else renderGame();
+  quickChores();
   syncChat();
   applyVoiceUI();
+}
+
+// Quick play rooms: one online player (the first to join) deals when full and closes decided votes;
+// everyone sees the offline / vote bar.
+let choreBusy = false;
+function quickChores() {
+  const bar = $('#kickbar');
+  if (!room?.public || backend?.kind !== 'online') { bar.hidden = true; return; }
+  const ps = playerList(room);
+  const lead = ps.find((p) => isOnline(p.id))?.id;
+  if (lead === me && !choreBusy) {
+    const full = room.status === 'lobby' && ps.length >= roomCap(room, G.MAX_PLAYERS);
+    const copy = room.kick && structuredClone(room);
+    const changes = copy && (settleKick(copy, onlineIds(room)) || !copy.kick);
+    if (full || changes) { choreBusy = true; (full ? actions.autoStart() : actions.settleKick()).finally(() => (choreBusy = false)); }
+  }
+  const k = room.kick;
+  const nameOf = (id) => esc(room.players[id]?.name || 'Player');
+  if (k) {
+    const voters = ps.filter((p) => p.id !== k.target && isOnline(p.id));
+    const yes = voters.filter((p) => k.yes?.[p.id]).length;
+    bar.innerHTML = k.target === me ? `Others are voting on you…`
+      : k.yes?.[me] ? `Kick ${nameOf(k.target)}? ${yes} / ${voters.length} said yes<span class="dots"></span>`
+      : `Kick ${nameOf(k.target)} (offline)? <button class="kb yes" data-kv="1">Yes</button><button class="kb no" data-kv="0">No</button>`;
+  } else {
+    const away = ps.find((p) => p.id !== me && !isOnline(p.id));
+    bar.innerHTML = away ? `${nameOf(away.id)} is offline <button class="kb" data-kick-vote="${away.id}">Vote to kick</button>` : '';
+  }
+  bar.hidden = !bar.innerHTML;
+  bar.querySelectorAll('[data-kv]').forEach((b) => (b.onclick = () => actions.voteKick(b.dataset.kv === '1')));
+  bar.querySelectorAll('[data-kick-vote]').forEach((b) => (b.onclick = () => actions.startKick(b.dataset.kickVote)));
 }
 
 function setScreen(name) {
@@ -507,6 +552,7 @@ function renderHome() {
     </div>
     <div class="glass stack">
       <div class="label" style="margin:0">Play with anyone</div>
+      <div class="sizes" role="group" aria-label="Table size">${QUICK_SIZES.map((n) => `<button class="szbtn ${n === quickSize ? 'on' : ''}" data-size="${n}" aria-pressed="${n === quickSize}">${n}<small>players</small></button>`).join('')}</div>
       <button class="btn big blue" id="quick" ${online ? '' : 'disabled'}>⚡ Quick play</button>
     </div>
     <div class="glass stack">
@@ -535,7 +581,8 @@ function renderHome() {
   $('#minus').onclick = () => { botN = Math.max(1, botN - 1); showN(); };
   $('#plus').onclick = () => { botN = Math.min(G.MAX_PLAYERS - 1, botN + 1); showN(); };
   $('#create').onclick = createRoom;
-  $('#quick').onclick = quickPlay;
+  $('#quick').onclick = () => quickPlay(quickSize);
+  app.querySelectorAll('[data-size]').forEach((b) => (b.onclick = () => { quickSize = +b.dataset.size; localStorage.setItem('lc-qsize', quickSize); renderHome(); }));
   $('#join').onclick = () => joinRoom($('#code').value);
   $('#code').onkeydown = (e) => e.key === 'Enter' && joinRoom($('#code').value);
   $('#practice').onclick = () => { localStorage.setItem('lc-bots', botN); startPractice(botN); };
@@ -552,9 +599,9 @@ function renderLobby() {
   const chips = ps.map((p) => {
     const isNew = !seenInLobby.has(p.id);
     seenInLobby.add(p.id);
-    return `<div class="pchip ${isNew ? 'pop' : ''}" data-vid="${p.id}"><span class="avwrap">${avaHTML(p.id)}<span class="vicon"></span></span><span class="nm">${esc(p.name)}${p.id === room.host ? ' 👑' : ''}${p.id === me ? ' <small style="color:var(--muted)">(you)</small>' : ''}</span>${p.wins ? `<small>🏆${p.wins}</small>` : ''}${isHost && p.id !== me ? `<button class="x" data-kick="${p.id}" title="Remove">✕</button>` : ''}</div>`;
+    return `<div class="pchip ${isNew ? 'pop' : ''}" data-vid="${p.id}"><span class="avwrap">${avaHTML(p.id)}<span class="vicon"></span></span><span class="nm">${esc(p.name)}${p.id === room.host ? ' 👑' : ''}${p.id === me ? ' <small style="color:var(--muted)">(you)</small>' : ''}</span>${p.wins ? `<small>🏆${p.wins}</small>` : ''}${isHost && !room.public && p.id !== me ? `<button class="x" data-kick="${p.id}" title="Remove">✕</button>` : ''}</div>`;
   }).join('');
-  const empties = Math.max(0, Math.min(3, G.MAX_PLAYERS - ps.length));
+  const empties = Math.max(0, Math.min(3, roomCap(room, G.MAX_PLAYERS) - ps.length));
   app.innerHTML = `
   <div class="screen lobby">
     <div class="glass" style="text-align:center">
@@ -563,15 +610,16 @@ function renderLobby() {
       <div class="row" style="justify-content:center;margin-top:16px"><button class="btn ghost" id="copy">🔗 Copy invite link</button></div>
     </div>
     <div class="glass">
-      <div class="label">Players · ${ps.length}/${G.MAX_PLAYERS}</div>
+      <div class="label">Players · ${ps.length}/${roomCap(room, G.MAX_PLAYERS)}</div>
       <div class="lgrid">${chips}${'<div class="pchip empty">waiting…</div>'.repeat(empties)}</div>
     </div>
     <div class="glass">
       <div class="label">House rules${isHost ? '' : ' · set by host'}</div>
       <div class="rules">${Object.entries(RULE_INFO).map(([k, [t, d]]) => `<label class="rule ${isHost ? '' : 'ro'}"><span class="rt"><b>${t}</b><small>${d}</small></span><input type="checkbox" data-rule="${k}" ${room.settings?.[k] !== false ? 'checked' : ''} ${isHost ? '' : 'disabled'} /><span class="sw"></span></label>`).join('')}</div>
     </div>
-    ${room.public ? '<p class="note">🌍 Public room: strangers join with Quick play, and anyone can deal.</p>' : ''}
-    ${isHost || room.public
+    ${room.public
+      ? `<p class="waiting">Waiting for players: ${ps.length} / ${roomCap(room, G.MAX_PLAYERS)}<span class="dots"></span></p><p class="note">🌍 Quick play table · cards are dealt automatically when all seats are taken.</p>`
+      : isHost
       ? `<button class="btn big" id="start" ${ps.length < 2 ? 'disabled' : ''}>${ps.length < 2 ? 'Need 2+ players' : `▶ Deal cards (${ps.length} players)`}</button>`
       : '<p class="waiting">Waiting for the host to deal<span class="dots"></span></p>'}
     <button class="btn ghost" id="leave">Leave room</button>
