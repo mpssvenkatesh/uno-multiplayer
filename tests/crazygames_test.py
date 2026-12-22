@@ -69,7 +69,7 @@ try:
         pg.screenshot(path=os.path.join(ROOT, 'tests', 'cg-home.png'))
         a.eval_on_selector('#practice', CLICK)
         ok(wait(lambda: calls(a) == ['start']), 'gameplayStart when a bot game begins')
-        for w, h in [(907, 510), (821, 462), (800, 450), (1920, 1080), (390, 844)]:
+        for w, h in [(907, 510), (821, 462), (800, 450), (1075, 561), (1077, 606), (1216, 684), (1920, 1080), (390, 844)]:
             pg.set_viewport_size({'width': w, 'height': h}); time.sleep(1)  # seats slide for 0.5s
             bad = a.evaluate("""() => ['#deck', '#discard', '#call', '#leave', '#hand'].filter((s) => { const r = document.querySelector(s).getBoundingClientRect(); return r.left < -1 || r.top < -1 || r.right > innerWidth + 1 || r.top > innerHeight - 20; })""")
             ok(not bad, f'table fits {w}x{h} {bad}')
@@ -89,10 +89,11 @@ try:
         a.eval_on_selector('#quick', CLICK)
         ok(wait(lambda: a.query_selector('#bots')), 'quick play lobby offers bots')
         code = rooms(a)[-1]['roomId']
+        ok(a.evaluate("() => [...document.querySelectorAll('.screen .btn')].every((e) => e.scrollHeight <= e.clientHeight + 1)"), 'lobby buttons are not squashed')
         ok(rooms(a)[-1] == {'roomId': code, 'isJoinable': True, 'inviteParams': {'room': code}}, 'room reported as joinable')
         db = a.evaluate("JSON.parse(localStorage.getItem('fbmock-db'))")
         ok('crazygames' in db and 'uno-rooms' not in db and 'uno-voice' not in db, 'portal rooms are separate from hub rooms')
-        ok('Card.Shark_2026' in a.inner_text('.lgrid'), 'CrazyGames username shown in full')
+        ok(a.evaluate("() => [...document.querySelectorAll('.lgrid .nm')].every((e) => e.scrollWidth <= e.clientWidth) && document.querySelector('.lgrid').innerText.includes('Card.Shark_2026')"), 'CrazyGames username shown in full')
         ok(a.is_hidden('#voicebar') and a.is_hidden('#chatform'), 'no voice, no typed chat')
         _, g = opened(ctx, 'inv=' + code)
         ok(wait(lambda: a.locator('.pchip:not(.empty)').count() == 2), 'invited player joins straight away')

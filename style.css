@@ -149,6 +149,7 @@ body.in-game #bgcards { opacity: 0; }
 
 /* ================= Home ================= */
 .screen { height: 100%; overflow-y: auto; padding: 24px 16px 40px; display: flex; flex-direction: column; align-items: center; }
+.screen > * { flex-shrink: 0; } /* short windows scroll instead of squashing the buttons */
 .home { gap: 16px; justify-content: safe center; }
 .home > * { width: 100%; max-width: 420px; }
 .logo { display: flex; justify-content: center; gap: 4px; margin: 0 0 4px; flex-wrap: wrap; }
@@ -750,7 +751,7 @@ body:not(.in-game) .mutedbanner { top: auto; bottom: 86px; }
 }
 @media (max-height: 640px) and (min-width: 641px) { :root { --cw: 70px; --pw: 78px; } }
 /* Short, wide screens: sideways phones and the CrazyGames frame (from 800x450) */
-@media (max-height: 560px) and (min-width: 641px) {
+@media (max-height: 640px) and (min-width: 641px) {
   :root { --cw: 56px; --pw: 56px; }
   .topbar { margin-top: 4px; padding: 3px 8px; }
   .dock-row { min-height: 42px; }
@@ -788,3 +789,5 @@ body:not(.in-game) .kickbar { top: 12px; }
 
 /* CrazyGames build: ready-made chat phrases only */
 [data-platform=crazygames] .chatform { display: none; }
+/* CrazyGames names run to 20 letters and friends must recognize them */
+[data-platform=crazygames] .lgrid { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
