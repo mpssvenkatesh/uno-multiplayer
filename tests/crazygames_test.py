@@ -69,14 +69,16 @@ try:
         pg.screenshot(path=os.path.join(ROOT, 'tests', 'cg-home.png'))
         a.eval_on_selector('#practice', CLICK)
         ok(wait(lambda: calls(a) == ['start']), 'gameplayStart when a bot game begins')
-        for w, h in [(907, 510), (821, 462), (800, 450), (1075, 561), (1077, 606), (1216, 684), (1920, 1080), (390, 844)]:
-            pg.set_viewport_size({'width': w, 'height': h}); time.sleep(1)  # seats slide for 0.5s
+        for w, h in [(907, 510), (821, 462), (800, 450), (1075, 561), (1077, 606), (1216, 684), (844, 390), (740, 360), (667, 375), (1920, 1080), (390, 844)]:
+            pg.set_viewport_size({'width': w, 'height': h}); time.sleep(0.2)
+            wait(lambda: a.evaluate("() => [...document.querySelectorAll('.seat, .seat .av')].every((e) => !e.getAnimations().some((x) => x instanceof CSSTransition))"))  # seats slide to their new places
             bad = a.evaluate("""() => ['#deck', '#discard', '#call', '#leave', '#hand'].filter((s) => { const r = document.querySelector(s).getBoundingClientRect(); return r.left < -1 || r.top < -1 || r.right > innerWidth + 1 || r.top > innerHeight - 20; })""")
             ok(not bad, f'table fits {w}x{h} {bad}')
+            ok(a.evaluate("() => ['#themebtn', '#snd', '#leave', '#chatbtn'].every((s) => { const r = document.querySelector(s).getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest(s); })"), f'top bar buttons can all be clicked at {w}x{h}')
             hits = a.evaluate("""() => {
               const R = (s) => [...document.querySelectorAll(s)].map((e) => [s, e.getBoundingClientRect()]);
               const hit = ([a, p], [b, q]) => p.left < q.right - 3 && q.left < p.right - 3 && p.top < q.bottom - 3 && q.top < p.bottom - 3 ? [a + ' x ' + b] : [];
-              const pairs = [['.topbar', '.seat .av'], ['.topbar', '#deck'], ['#deck', '.seat .nm'], ['#discard', '.seat .nm'], ['#deck', '#status .yt, #status .who'], ['.dock-row', '#status .yt, #status .who'], ['.dock-row', '.seat .nm']];
+              const pairs = [['.topbar', '.seat .av'], ['.topbar', '#deck'], ['#themebtn', '.seat .av'], ['#themebtn', '.seat .nm'], ['#deck', '.seat .nm'], ['#discard', '.seat .nm'], ['#deck', '#status .yt, #status .who'], ['.dock-row', '#status .yt, #status .who'], ['.dock-row', '.seat .nm']];
               return pairs.flatMap(([x, y]) => R(x).flatMap((i) => R(y).flatMap((j) => hit(i, j))));
             }""")
             ok(not hits, f'nothing overlaps at {w}x{h} {sorted(set(hits))}')

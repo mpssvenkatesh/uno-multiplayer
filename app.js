@@ -896,11 +896,12 @@ function layoutTable() {
   const w = arena.clientWidth, h = arena.clientHeight;
   const small = w < 640;
   const padX = small ? 40 : 64, padY = small ? 44 : h < 300 ? 34 : 56;
-  const rx = Math.max(80, w / 2 - padX), ry = Math.max(80, h / 2 - padY);
+  const rx = Math.max(80, w / 2 - padX), ry = Math.max(h < 240 ? 50 : 80, h / 2 - padY);
   const cx = w / 2, cy = h / 2;
   Object.assign($('#felt').style, { left: cx - rx + 'px', top: cy - ry + 'px', width: rx * 2 + 'px', height: ry * 2 + 'px' });
-  $('#center').style.top = cy - ry * 0.08 + 'px';
-  $('#status').style.top = cy + ry * 0.5 + 'px';
+  const tiny = h < 200; // small phone held sideways: move the cards clear of the top player's name
+  $('#center').style.top = (tiny ? cy + 7 : cy - ry * 0.08) + 'px';
+  $('#status').style.top = cy + ry * (tiny ? 0.68 : 0.5) + 'px';
   const N = S.N || 1;
   for (const el of S.seats.values()) {
     const k = +el.dataset.slot;
