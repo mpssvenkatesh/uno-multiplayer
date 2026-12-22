@@ -2,7 +2,7 @@ import subprocess, time, sys
 from playwright.sync_api import sync_playwright
 
 srv = subprocess.Popen([sys.executable, '-m', 'http.server', '8765', '-d', '.'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-time.sleep(1)
+time.sleep(3)
 errors = []
 bots = sys.argv[1] if len(sys.argv) > 1 else '14'
 try:

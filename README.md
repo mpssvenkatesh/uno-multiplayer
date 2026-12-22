@@ -9,8 +9,9 @@ A room-code card game with UNO-style rules. Plain HTML/JS + Firebase Realtime Da
 | `app.js` | Rooms, lobby, table UI, Firebase sync, practice-vs-bots mode |
 | `game.js` | All the rules (no Firebase/DOM) |
 | `voice.js` | Voice chat (WebRTC between players + Firebase to connect them) |
+| `portal.js` | CrazyGames SDK glue (does nothing on the hub) |
 | `firebase-config.js` | Firebase web config (project `last-card-friends`) |
-| `database.rules.json` | Realtime Database rules (`uno-rooms`, `uno-voice`) |
+| `database.rules.json` | Realtime Database rules (`uno-rooms`, `uno-quick`, `uno-voice`, `crazygames`) |
 
 ## Setup
 1. **Firebase** — the game has its own project, `last-card-friends` (it used to share the Bingo project's database).
@@ -20,6 +21,16 @@ A room-code card game with UNO-style rules. Plain HTML/JS + Firebase Realtime Da
 5. **Rules check** — `npm test` simulates 4,200 bot games (2–15 players, with and without house rules), checks no cards are lost or duplicated, and checks each stacking/doubles rule. `python3 tests/ui3.py` plays rounds in a real browser and `python3 tests/voice_test.py` connects 3 tabs with real WebRTC audio, and `python3 tests/online_test.py` runs the whole online flow (rooms, chat, game, voice, help screens) against an in-browser stand-in for Firebase (all need Playwright).
 
 Practice mode (you + 1–14 bots) works even before Firebase is set up.
+
+## CrazyGames build
+`npm run build:crazygames` writes `dist/crazygames/`; upload the files in that folder. It is the same game with these differences:
+- Rooms live under `crazygames/` in the same database, so portal and hub players never meet.
+- No SquadPlay link, no voice chat, and chat is ready-made phrases only. Names are the CrazyGames username or a guest number, never typed.
+- Bots come first on the home screen, and a Quick play lobby has **Play bots instead**.
+- The SDK gets gameplay start/stop, the current room and invites; its mute and chat-off settings are respected.
+- No ads yet: CrazyGames turns them off in Basic Launch. Add them for Full Launch.
+
+`python3 tests/crazygames_test.py` checks the build in a frame with a stand-in SDK (needs Playwright).
 
 ## Interface
 - Oval table with every player seated around it. The rim glows in the active color, and an arrow ring spins in the direction of play.

@@ -1,7 +1,7 @@
 {
   "hosting": {
     "public": ".",
-    "ignore": [".git/**", ".github/**", "tests/**", "node_modules/**", "firebase.json", "**/.*", "README.md", "package.json", "database.rules.json"]
+    "ignore": [".git/**", ".github/**", "tests/**", "scripts/**", "dist/**", "node_modules/**", "firebase.json", "**/.*", "README.md", "package.json", "database.rules.json"]
   },
   "database": { "rules": "database.rules.json" }
 }

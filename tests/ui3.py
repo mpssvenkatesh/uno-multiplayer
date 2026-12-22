@@ -5,7 +5,7 @@ from playwright.sync_api import sync_playwright
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, 'tests')
 srv = subprocess.Popen([sys.executable, '-m', 'http.server', '8766', '-d', ROOT], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-time.sleep(1)
+time.sleep(3)
 errors, seen = [], {'select': 0, 'multi': 0, 'stack_me': 0, 'stacked_by_me': 0, 'took': 0, 'rounds': 0}
 JS_CLICK = 'e => e.click()'
 

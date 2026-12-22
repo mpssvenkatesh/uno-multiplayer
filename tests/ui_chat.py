@@ -3,7 +3,7 @@ import subprocess, sys, time, os
 from playwright.sync_api import sync_playwright
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 srv = subprocess.Popen([sys.executable, '-m', 'http.server', '8767', '-d', ROOT], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-time.sleep(1); errors = []
+time.sleep(3); errors = []
 try:
     with sync_playwright() as p:
         b = p.chromium.launch()

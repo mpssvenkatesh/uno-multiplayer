@@ -9,6 +9,15 @@
       ".read": true,
       "$size": { ".write": true, ".validate": "($size === '4' || $size === '5' || $size === '10' || $size === '15') && newData.isString() && newData.val().matches(/^[A-Z]{4}$/)" }
     },
+    "crazygames": {
+      "rooms": {
+        "$code": { ".read": true, ".write": true, ".validate": "$code.matches(/^[A-Z]{4}$/)" }
+      },
+      "quick": {
+        ".read": true,
+        "$size": { ".write": true, ".validate": "($size === '4' || $size === '5' || $size === '10' || $size === '15') && newData.isString() && newData.val().matches(/^[A-Z]{4}$/)" }
+      }
+    },
     "uno-voice": {
       "$code": { ".read": true, ".write": true, ".validate": "$code.matches(/^[A-Z]{4}$/)" }
     }

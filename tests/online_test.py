@@ -7,7 +7,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PORT = 8769
 URL = f'http://localhost:{PORT}/'
 srv = subprocess.Popen([sys.executable, '-m', 'http.server', str(PORT), '-d', ROOT], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-time.sleep(1)
+time.sleep(3)
 MOCK = open(os.path.join(ROOT, 'tests', 'fbmock.js')).read()
 CONFIG = "export const firebaseConfig = { apiKey: 'test', databaseURL: 'mock' };"
 fails, errors = [], []

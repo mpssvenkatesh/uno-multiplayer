@@ -1,10 +1,12 @@
 import * as G from './game.js';
 import { QUICK_SIZES, roomCap, openForQuick, startKick, voteKick, settleKick } from './quick.js';
+import { CG, initPortal, syncPortal, portalInvite } from './portal.js';
 import { firebaseConfig } from './firebase-config.js';
 import { createVoice, firebaseVoiceTransport } from './voice.js';
 
-const ROOT = 'uno-rooms';
-const QUICK_PATH = 'uno-quick'; // uno-quick/<size>: code of the open public room for that table size
+// Portal and hub players use separate rooms.
+const ROOT = CG ? 'crazygames/rooms' : 'uno-rooms';
+const QUICK_PATH = CG ? 'crazygames/quick' : 'uno-quick'; // uno-quick/<size>: code of the open public room for that table size
 const $ = (s, el = document) => el.querySelector(s);
 const app = $('#app');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -16,7 +18,8 @@ const COLOR_HEX = { r: '#ff3b4f', y: '#ffc928', g: '#1fc26b', b: '#2f8cff' };
 
 // Each browser tab is its own player (sessionStorage survives refresh).
 const me = sessionStorage.getItem('lc-id') || (() => { const id = 'p' + Math.random().toString(36).slice(2, 10); sessionStorage.setItem('lc-id', id); return id; })();
-let myName = localStorage.getItem('lc-name') || '';
+// On CrazyGames names are never typed (strangers see them): the account name, or a guest number.
+let myName = CG ? `Guest${1000 + (parseInt(me.slice(1), 36) % 9000)}` : localStorage.getItem('lc-name') || '';
 let quickSize = QUICK_SIZES.includes(+localStorage.getItem('lc-qsize')) ? +localStorage.getItem('lc-qsize') : 4;
 function savedRules() {
   try { return { ...G.DEFAULT_RULES, ...JSON.parse(localStorage.getItem('lc-rules') || '{}') }; } catch { return { ...G.DEFAULT_RULES }; }
@@ -35,9 +38,10 @@ const online = !!firebaseConfig.apiKey;
 const Sound = (() => {
   let ctx = null;
   let muted = localStorage.getItem('lc-mute') === '1';
+  let forced = false; // the portal's own mute setting wins over ours
   const ac = () => { try { ctx = ctx || new (window.AudioContext || window.webkitAudioContext)(); } catch { ctx = null; } return ctx; };
   function tone(freq, dur, type = 'sine', vol = 0.12, when = 0, slide = 0) {
-    const c = !muted && ac(); if (!c) return;
+    const c = !muted && !forced && ac(); if (!c) return;
     const t = c.currentTime + when, o = c.createOscillator(), g = c.createGain();
     o.type = type; o.frequency.setValueAtTime(freq, t);
     if (slide) o.frequency.exponentialRampToValueAtTime(slide, t + dur);
@@ -45,7 +49,7 @@ const Sound = (() => {
     o.connect(g).connect(c.destination); o.start(t); o.stop(t + dur + 0.05);
   }
   function noise(dur, vol = 0.2, freq = 2000, when = 0) {
-    const c = !muted && ac(); if (!c) return;
+    const c = !muted && !forced && ac(); if (!c) return;
     const t = c.currentTime + when, len = Math.floor(c.sampleRate * dur), buf = c.createBuffer(1, len, c.sampleRate), d = buf.getChannelData(0);
     for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2);
     const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
@@ -53,7 +57,8 @@ const Sound = (() => {
     s.connect(f).connect(g).connect(c.destination); s.start(t);
   }
   return {
-    get muted() { return muted; },
+    get muted() { return muted || forced; },
+    force(v) { forced = v; },
     toggle() { muted = !muted; localStorage.setItem('lc-mute', muted ? '1' : '0'); return muted; },
     unlock() { const c = ac(); c && c.state === 'suspended' && c.resume(); },
     play() { noise(0.14, 0.45, 1800); tone(150, 0.09, 'triangle', 0.1); },
@@ -67,7 +72,8 @@ const Sound = (() => {
     chat() { tone(1046, 0.07, 'sine', 0.07); tone(1568, 0.12, 'sine', 0.06, 0.06); },
   };
 })();
-document.addEventListener('pointerdown', () => { Sound.unlock(); voice?.resume(); }, { once: false, passive: true });
+// iOS only unlocks audio on click, not pointerdown.
+for (const t of ['pointerdown', 'click']) document.addEventListener(t, () => { Sound.unlock(); voice?.resume(); }, { passive: true });
 
 /* ================= Helpers ================= */
 function toast(msg) {
@@ -362,11 +368,11 @@ function goHome(msg) {
   backend = null;
   room = null;
   history.replaceState(null, '', location.pathname);
-  renderHome();
+  render();
   if (msg) toast(msg);
 }
 function saveName() {
-  const v = ($('#name')?.value ?? myName).trim().slice(0, 14);
+  const v = ($('#name')?.value ?? myName).trim().slice(0, CG ? 20 : 14);
   if (!v) { toast('Enter your name first.'); $('#name')?.focus(); return false; }
   myName = v;
   localStorage.setItem('lc-name', v);
@@ -489,6 +495,7 @@ let S = null; // game screen state
 const seenInLobby = new Set();
 
 function render() {
+  reportToPortal();
   if (!room) { renderHome(); syncChat(); return applyVoiceUI(); }
   if (room.status === 'lobby' || !room.game) renderLobby();
   else renderGame();
@@ -528,6 +535,12 @@ function quickChores() {
   bar.querySelectorAll('[data-kick-vote]').forEach((b) => (b.onclick = () => actions.startKick(b.dataset.kickVote)));
 }
 
+function reportToPortal() {
+  const inGame = !!room?.game && room.status === 'playing' && !room.game.winner;
+  const open = room?.status === 'lobby' && Object.keys(room.players).length < roomCap(room, G.MAX_PLAYERS);
+  syncPortal(inGame, backend?.kind === 'online' && room ? backend.code : null, open);
+}
+
 function setScreen(name) {
   screen = name;
   document.body.classList.toggle('in-game', name === 'game');
@@ -541,16 +554,25 @@ function renderHome() {
   const cols = ['r', 'y', 'g', 'b'];
   let k = 0;
   let botN = +(localStorage.getItem('lc-bots') || 5);
+  const practice = `    <div class="glass stack">
+      <div class="label" style="margin:0">Practice vs bots</div>
+      <div class="botpick">
+        <div class="stepper"><button id="minus" aria-label="Fewer bots">−</button><span id="botn"></span><button id="plus" aria-label="More bots">+</button></div>
+        <button class="btn ${CG ? '' : 'ghost'}" id="practice" style="flex:1">Play</button>
+      </div>
+      <div class="rules compact">${Object.entries(RULE_INFO).map(([k, [t]]) => `<label class="rule"><span class="rt"><b>${t}</b></span><input type="checkbox" data-prule="${k}" ${savedRules()[k] ? 'checked' : ''} /><span class="sw"></span></label>`).join('')}</div>
+    </div>
+`;
   app.innerHTML = `
   <div class="screen home">
     <div>
       <h1 class="logo" aria-label="Last Card">${tiles.map((ch, i) => (ch === ' ' ? '<span class="gap"></span>' : `<span class="lt" style="--i:${i};--tilt:${[-6, 4, -3, 5][k % 4]}deg;background:var(--${cols[k++ % 4]})">${ch}</span>`)).join('')}</h1>
       <p class="tagline">Match colors. Dump your hand. 2–${G.MAX_PLAYERS} players.</p>
     </div>
-    <div class="glass stack">
+${CG ? practice : `    <div class="glass stack">
       <div><div class="label">Your name</div><input id="name" class="field" maxlength="14" placeholder="e.g. Priya" value="${esc(myName)}" autocomplete="off" /></div>
     </div>
-    <div class="glass stack">
+`}    <div class="glass stack">
       <div class="label" style="margin:0">Play with anyone</div>
       <div class="sizes" role="group" aria-label="Table size">${QUICK_SIZES.map((n) => `<button class="szbtn ${n === quickSize ? 'on' : ''}" data-size="${n}" aria-pressed="${n === quickSize}">${n}<small>players</small></button>`).join('')}</div>
       <button class="btn big blue" id="quick" ${online ? '' : 'disabled'}>⚡ Quick play</button>
@@ -565,16 +587,8 @@ function renderHome() {
       </div>
       ${online ? '' : '<p class="note">Online play turns on once you add your Firebase config in <b>firebase-config.js</b>. Practice works right now.</p>'}
     </div>
-    <div class="glass stack">
-      <div class="label" style="margin:0">Practice vs bots</div>
-      <div class="botpick">
-        <div class="stepper"><button id="minus" aria-label="Fewer bots">−</button><span id="botn"></span><button id="plus" aria-label="More bots">+</button></div>
-        <button class="btn ghost" id="practice" style="flex:1">Play</button>
-      </div>
-      <div class="rules compact">${Object.entries(RULE_INFO).map(([k, [t]]) => `<label class="rule"><span class="rt"><b>${t}</b></span><input type="checkbox" data-prule="${k}" ${savedRules()[k] ? 'checked' : ''} /><span class="sw"></span></label>`).join('')}</div>
-    </div>
-    <p class="tagline"><a href="https://squadplay.in" style="color:inherit;text-decoration:underline">🎮 More games on SquadPlay</a></p>
-  </div>`;
+${CG ? '' : practice}${CG ? '' : `    <p class="tagline"><a href="https://squadplay.in" style="color:inherit;text-decoration:underline">🎮 More games on SquadPlay</a></p>
+`}  </div>`;
   app.querySelectorAll('[data-prule]').forEach((cb) => (cb.onchange = () => localStorage.setItem('lc-rules', JSON.stringify({ ...savedRules(), [cb.dataset.prule]: cb.checked }))));
   const showN = () => ($('#botn').textContent = `${botN} bot${botN > 1 ? 's' : ''}`);
   showN();
@@ -594,7 +608,6 @@ function renderLobby() {
   decorateBackground();
   const ps = playerList(room);
   const isHost = room.host === me;
-  const link = `${location.origin}${location.pathname}?room=${backend.code}`;
   const cols = ['r', 'y', 'g', 'b'];
   const chips = ps.map((p) => {
     const isNew = !seenInLobby.has(p.id);
@@ -618,13 +631,17 @@ function renderLobby() {
       <div class="rules">${Object.entries(RULE_INFO).map(([k, [t, d]]) => `<label class="rule ${isHost ? '' : 'ro'}"><span class="rt"><b>${t}</b><small>${d}</small></span><input type="checkbox" data-rule="${k}" ${room.settings?.[k] !== false ? 'checked' : ''} ${isHost ? '' : 'disabled'} /><span class="sw"></span></label>`).join('')}</div>
     </div>
     ${room.public
-      ? `<p class="waiting">Waiting for players: ${ps.length} / ${roomCap(room, G.MAX_PLAYERS)}<span class="dots"></span></p><p class="note">🌍 Quick play table · cards are dealt automatically when all seats are taken.</p>`
+      ? `<p class="waiting">Waiting for players: ${ps.length} / ${roomCap(room, G.MAX_PLAYERS)}<span class="dots"></span></p><p class="note">🌍 Quick play table · cards are dealt automatically when all seats are taken.</p>${CG ? '<button class="btn big" id="bots">🤖 Play bots instead</button>' : ''}`
       : isHost
       ? `<button class="btn big" id="start" ${ps.length < 2 ? 'disabled' : ''}>${ps.length < 2 ? 'Need 2+ players' : `▶ Deal cards (${ps.length} players)`}</button>`
       : '<p class="waiting">Waiting for the host to deal<span class="dots"></span></p>'}
     <button class="btn ghost" id="leave">Leave room</button>
   </div>`;
-  $('#copy').onclick = () => navigator.clipboard?.writeText(link).then(() => toast('Invite link copied!'), () => toast(link));
+  $('#copy').onclick = async () => {
+    const link = CG ? await portalInvite(backend.code) : `${location.origin}${location.pathname}?room=${backend.code}`;
+    navigator.clipboard?.writeText(link).then(() => toast('Invite link copied!'), () => toast(link));
+  };
+  $('#bots') && ($('#bots').onclick = async () => { const n = roomCap(room, G.MAX_PLAYERS) - 1; await actions.leave(); startPractice(n); });
   $('#start') && ($('#start').onclick = actions.start);
   $('#leave').onclick = actions.leave;
   app.querySelectorAll('[data-kick]').forEach((b) => (b.onclick = () => actions.kick(b.dataset.kick)));
@@ -737,7 +754,13 @@ function buildGame() {
     applyTheme();
     toast(next === 'auto' ? `Theme: Auto (${THEMES[document.body.dataset.theme].name})` : `Theme: ${THEMES[next].name}`);
   };
-  $('#leave').onclick = () => { if (backend.kind === 'local' || confirm('Leave this game? Your cards go back in the deck.')) actions.leave(); };
+  let leaveTap = 0;
+  $('#leave').onclick = () => {
+    if (backend.kind === 'local') return actions.leave();
+    // Browsers block confirm() inside another site's frame, so the portal build asks for a second tap.
+    if (CG && Date.now() - leaveTap > 2400) { leaveTap = Date.now(); return toast('Tap again to leave this game.'); }
+    if (CG || confirm('Leave this game? Your cards go back in the deck.')) actions.leave();
+  };
   $('#deck').onclick = () => { if ($('#deck').classList.contains('can')) actions.draw(); };
   $('#call').onclick = actions.call;
   $('#pass').onclick = actions.pass;
@@ -872,7 +895,7 @@ function layoutTable() {
   if (!arena) return;
   const w = arena.clientWidth, h = arena.clientHeight;
   const small = w < 640;
-  const padX = small ? 40 : 64, padY = small ? 44 : 56;
+  const padX = small ? 40 : 64, padY = small ? 44 : h < 300 ? 34 : 56;
   const rx = Math.max(80, w / 2 - padX), ry = Math.max(80, h / 2 - padY);
   const cx = w / 2, cy = h / 2;
   Object.assign($('#felt').style, { left: cx - rx + 'px', top: cy - ry + 'px', width: rx * 2 + 'px', height: ry * 2 + 'px' });
@@ -1225,7 +1248,7 @@ async function joinVoice() {
 }
 function startVoice(code) {
   stopVoice();
-  if (!fb) return;
+  if (!fb || CG) return; // no voice between strangers on the portal
   voice = createVoice({
     me,
     transport: firebaseVoiceTransport(fb, code),
@@ -1300,11 +1323,12 @@ function applyVoiceUI() {
 /* ---- chat ---- */
 const QUICK = ['gg 🤝', 'nice one!', 'noooo 😭', 'hurry up 😴', 'sorry 😅', 'rematch?', 'watch this 😏', 'lol'];
 const BOT_LINES = ['haha', 'gg', '😂', 'you wish', 'watch this', 'nooo', 'lol', 'bring it on 😤', 'not today!', 'ok ok 😅'];
-const Chat = { open: false, seen: new Set(), code: null, unread: 0, last: 0 };
-const chatMsgs = () => Object.entries(room?.chat || {}).map(([k, m]) => ({ k, ...m })).filter((m) => m && m.text).sort((a, b) => a.t - b.t || (a.k < b.k ? -1 : 1));
+const Chat = { off: false, open: false, seen: new Set(), code: null, unread: 0, last: 0 };
+// Portal chat between strangers is limited to the ready-made phrases.
+const chatMsgs = () => Object.entries(room?.chat || {}).map(([k, m]) => ({ k, ...m })).filter((m) => m && m.text && (!CG || backend?.kind !== 'online' || QUICK.includes(m.text))).sort((a, b) => a.t - b.t || (a.k < b.k ? -1 : 1));
 
 function syncChat() {
-  const inRoom = !!(room && backend);
+  const inRoom = !!(room && backend) && !Chat.off;
   $('#chatbtn').hidden = !inRoom;
   document.body.classList.toggle('chat-open', inRoom && Chat.open);
   if (!inRoom) { Chat.code = null; Chat.open = false; return; }
@@ -1535,4 +1559,19 @@ addEventListener('resize', () => {
 document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#tray, #reactbtn')) $('#tray')?.classList.remove('open'); });
 const qCode = new URLSearchParams(location.search).get('room');
 renderHome();
-if (online && qCode && myName) joinRoom(qCode).catch(() => {});
+if (!CG && online && qCode && myName) joinRoom(qCode).catch(() => {});
+initPortal({
+  onUser: (name) => { myName = name; },
+  onSettings: (s) => {
+    Sound.force(!!s.muteAudio);
+    if ($('#snd')) $('#snd').textContent = Sound.muted ? '🔇' : '🔊';
+    Chat.off = !!s.disableChat;
+    syncChat();
+  },
+  onJoin: async (code) => {
+    if (backend?.code === code) return;
+    if (backend) await actions.leave();
+    joinRoom(code).catch(() => toast('Could not join that room.'));
+  },
+  onInstant: () => { if (!backend) createRoom(); },
+}).then(reportToPortal);
